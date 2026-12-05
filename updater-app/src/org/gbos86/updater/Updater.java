@@ -24,9 +24,10 @@ final class Updater {
 
     // ------------------------------------------------------------------------------------------------ the laptop
     static final class Info {
-        String set = "none", commit = "unknown", superSha = "", pub = "none", pending = "none", inbox = "", hook = "", last = "";
+        String set = "none", commit = "unknown", superSha = "", pub = "none", reportPub = "none", pending = "none", inbox = "", hook = "", last = "";
         long seq, googleBuild, freeKb = -1, logsKb;
         boolean hasKey() { return pub.matches("[0-9A-F]{768}"); }
+        boolean hasReportKey() { return reportPub.matches("[0-9A-F]{768}"); }
     }
 
     static Info info(Context c) throws Exception {
@@ -38,6 +39,7 @@ final class Updater {
         i.commit = m.getOrDefault("commit", "unknown");
         i.superSha = m.getOrDefault("super", "");
         i.pub = m.getOrDefault("pub", "none");
+        i.reportPub = m.getOrDefault("report_pub", "none");
         i.pending = m.getOrDefault("pending", "none");
         i.inbox = m.getOrDefault("inbox", "").trim();
         i.hook = m.getOrDefault("hook", "");
@@ -181,7 +183,7 @@ final class Updater {
         return Feed.parseSigned(b, i.pub);
     }
 
-    enum Kind { UP_TO_DATE, AVAILABLE, BLOCKED, WAITING }
+    enum Kind { UP_TO_DATE, AVAILABLE, BLOCKED, WAITING, FINISHING }
 
     static final class Decision {
         Kind kind;
@@ -191,9 +193,23 @@ final class Updater {
         Feed.Asset asset;
     }
 
+    /** The running Googlebook OS version (ro.build.id, e.g. CL3B.260622.276.R4) when it is the Google build the set records. */
+    static String installedGoogleVersion(Info i) {
+        String id = android.os.Build.ID, inc = android.os.Build.VERSION.INCREMENTAL;
+        if (id == null || !id.matches("[A-Z0-9][A-Z0-9.]{0,39}")) return null;
+        return i.googleBuild <= 0 || String.valueOf(i.googleBuild).equals(inc) ? id : null;
+    }
+
     static Decision decide(Context c, Info i, Audit a, Feed f) {
         Decision d = new Decision();
         d.feed = f;
+        Prefs.rememberNumber(c, f);
+        if ("trying".equals(i.pending)) {   // this start runs the new set: sysupdate.sh boot-ok commits it a minute after boot_completed
+            d.kind = Kind.FINISHING;
+            d.message = "Finishing the update: it is confirmed about a minute after the laptop has started. If this stays for more "
+                    + "than a few minutes, restart the laptop.";
+            return d;
+        }
         if (!"none".equals(i.pending)) {
             d.kind = Kind.WAITING;
             d.message = "An update is being installed (" + i.pending + "). Restart the laptop to finish it.";
@@ -206,27 +222,27 @@ final class Updater {
         }
         if (f.seq <= i.seq) {
             d.kind = Kind.UP_TO_DATE;
-            d.message = "gbOS86 is up to date (update " + i.seq + ").";
+            d.message = "gbOS86 is up to date (" + Feed.label(i.seq, Prefs.numberOf(c, i.seq)) + ").";
             return d;
         }
         d.needsSuper = f.googleBuild != i.googleBuild
                 || (f.googleSuper != null && !i.superSha.isEmpty() && !i.superSha.equals(f.googleSuper.sha256));
         if (d.needsSuper && f.googleBuild < i.googleBuild) {
             d.kind = Kind.BLOCKED;
-            d.message = "Update " + f.seq + " has an older Google build (" + f.googleBuild + ") than this laptop (" + i.googleBuild
+            d.message = f.title() + " has an older Google build (" + f.googleBuild + ") than this laptop (" + i.googleBuild
                     + "). Going back needs the USB stick (Reinstall).";
             return d;
         }
         if (d.needsSuper && !f.canRebuildSuper()) {
             d.kind = Kind.BLOCKED;
-            d.message = "Update " + f.seq + " brings a new Google build (" + f.googleBuild + "). It cannot be downloaded from Google for "
+            d.message = f.title() + " brings a new Google build (" + f.googleBuild + "). It cannot be downloaded from Google for "
                     + "this build: update with the USB stick (menu 1).";
             return d;
         }
         if (d.needsSuper && !Prefs.googleDirect(c)) {
             d.kind = Kind.BLOCKED;
-            d.message = "Update " + f.seq + " brings a new Google build (" + f.googleBuild + ", you have " + i.googleBuild + "). Update with "
-                    + "the USB stick (menu 1), or turn on Settings > Experimental features > \"Download new Google builds directly from "
+            d.message = f.title() + " brings a new Google build (" + f.googleBuild + ", you have " + i.googleBuild + "). Update with "
+                    + "the USB stick (menu 1), or turn on Settings > General > Google builds > \"Download new Google builds from "
                     + "Google\" (several GB).";
             return d;
         }
@@ -235,7 +251,7 @@ final class Updater {
             long need = f.googleSuper.bytes + (128L << 20), have = i.freeKb * 1024 + (Prefs.pruneLogs(c) ? Math.max(0, i.logsKb - 50 * 1024) * 1024 : 0);
             if (have < need) {
                 d.kind = Kind.BLOCKED;
-                d.message = "Update " + f.seq + " brings a new Google build, which needs " + Util.size(need) + " free on the system partition "
+                d.message = f.title() + " brings a new Google build, which needs " + Util.size(need) + " free on the system partition "
                         + "(GBOSSYS); it has " + Util.size(i.freeKb * 1024) + ". Old boot logs use " + Util.size(i.logsKb * 1024)
                         + (Prefs.pruneLogs(c) ? "." : ": turn on Settings > General > \"delete old boot logs\", or") + " update with the USB stick.";
                 return d;
@@ -244,7 +260,7 @@ final class Updater {
         d.delta = f.asset("delta") != null && f.bases.contains(i.set) && (a == null || !a.known() || !a.set.equals(i.set) || !a.modified());
         d.asset = d.delta ? f.asset("delta") : f.asset("full");
         d.kind = Kind.AVAILABLE;
-        d.message = "Update " + f.seq + " is available (" + Util.size(d.asset.size) + " from GitHub"
+        d.message = f.title() + " is available (" + Util.size(d.asset.size) + " from GitHub"
                 + (d.needsSuper ? ", plus Google build " + f.googleBuild + " from Google: about " + Util.size(f.googleSuper.bytes * 2)
                         + " of data" : "") + ").";
         return d;
