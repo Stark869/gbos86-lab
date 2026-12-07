@@ -14,3 +14,10 @@ scrcpy.apk - invalid.lena.scrcpy 0.5 (versionCode 5), Apache-2.0, built and sign
 gbos86-keytest.apk - org.gbos86.keytest (lab channel only): checks that Keystore keys bound to the screen-lock PIN/password
   work with soft_gk and the software KeyMint. Built from tests/keytest-app on main (tests/keytest-app/build.sh), signed with a
   throwaway test key. Open "gbOS86 Key test", tap Run, enter the PIN twice; logcat tag gbos-keytest, RESULT KEYTEST_PASS.
+
+foldlink.apk - com.foldlink.app 5.0.1 (versionCode 26), GPL-3.0, by ivanrg1981, release APK as published at
+  https://github.com/ivanrg1981/FoldLink/releases/tag/v5.0.1 (FoldLink-v5.0.1-release.apk, sha256
+  20b0839438ba49b987ed32319abfb3ee3a8e0e2f3aefea98d61c8bb9351c838f, matching the checksum in the release notes).
+  Source: https://github.com/ivanrg1981/FoldLink (GPL-3.0). Uses a phone from the laptop over Wireless ADB or USB-C
+  (scrcpy-based): phone apps in resizable windows, mirroring, DeX/Desktop mode, phone audio, shared clipboard.
+  The optional FoldLink Companion APK goes on the phone, not here. Added on the owner's request (2026-12-07).
