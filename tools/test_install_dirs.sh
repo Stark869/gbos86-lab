@@ -7,7 +7,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 G=$T/gbos
 # a11y: stage0 screen reader, only used when booting the stick. logs: written per boot.
-STICK_ONLY="a11y logs"
+STICK_ONLY="a11y logs refind"
 # update: the system updater's state on the installed system (usb/sysupdate.sh), made at boot, never copied.
 RUNTIME="update"
 NEED="firmware patched audio installer kmod modules surface ksu sensors camera thermal display ipu6hal apps"

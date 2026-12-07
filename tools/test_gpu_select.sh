@@ -137,5 +137,8 @@ if ! grep -q '^ro.surface_flinger.default_composition_pixel_format=' "$T/out.pro
 else
   echo "FAIL build.prop Intel has unexpected default_composition_pixel_format"; cat "$T/out.prop"; fails=$((fails+1))
 fi
-bp "Intel (stock, unchanged)" 0 true
+# i915 with the GPU drawing (the last mk above is card0:i915): the Night Light step (tools/test_night_light.sh) turns the colour
+# pipeline off too; NIGHTLIGHT_FIX=0 keeps Google's value.
+bp "Intel i915 (Night Light fix, default)" 0 false
+NIGHTLIGHT_FIX=0; bp "Intel i915, NIGHTLIGHT_FIX=0 (stock, unchanged)" 0 true; unset NIGHTLIGHT_FIX
 [ $fails = 0 ] && echo "GPU_SELECT_TEST_PASS ($n checks)" || { echo "$fails FAILED"; exit 1; }

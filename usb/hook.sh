@@ -1880,10 +1880,38 @@ DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_c
 # which is what debugging the colour pipeline needs; DRMHWC_VERBOSE=1 in gbos.cfg keeps the vendor level.
 [ "${DRMHWC_VERBOSE:-0}" != 1 ] && DROP="$DROP|^log.tag.drmhwc=|^persist.log.tag.drmhwc="
 [ -n "$DENSITY" ] && DROP="$DROP|^ro.sf.lcd_density="
+# --- night light (i915) ---
+# Night Light on i915 when the GPU draws (with GPU_SW=1 the block below already sets the colour pipeline off). Our kernel makes
+# the pipe ignore gamma and CTM (i915_ignore_gamma.sh) and gives planes a Bypass-only COLOR_PIPELINE (i915_color_pipeline.sh),
+# so Android's colour transform only reaches the screen when SurfaceFlinger draws it into the frame on the GPU. Google's vendor
+# build.prop asks for the xe colour pipeline (enable_color_pipeline=true: drm_hwcomposer then tries hardware colour management,
+# "Failed to commit pset ret=-22", Night Light glitches) and forces colour mode 13 (BT.2020) on an sRGB panel; and it lets
+# fullscreen video go on an NV12 overlay plane that the transform never touches (the video loses the tint). Fix from
+# VigneshVijayK/gbos86-nightlight-fix v2.0 (MIT, tested on an Infinix XL422 with our kernel #64). NIGHTLIGHT_FIX=0 in gbos.cfg
+# keeps Google's values; HWC_OVERLAYS=1 keeps overlay planes (less GPU work for video, but no Night Light over it).
+# Sets NL_I915=1 when it applies. Tested by tools/test_night_light.sh.
+gbos_night_light_drop() {
+  NL_I915=0; NL_OVERLAYS=0
+  [ "${GPU_SW:-0}" = 1 ] && return 0
+  gbos_gpu_cards 2>/dev/null | grep -q ' i915$' || return 0
+  [ "${NIGHTLIGHT_FIX:-1}" = 0 ] && { log "hook: night light: Google's colour pipeline values kept (NIGHTLIGHT_FIX=0)"; return 0; }
+  NL_I915=1
+  DROP="$DROP|^vendor.hwc.drm.enable_color_pipeline=|^vendor.hwc.drm.force_color_mode="
+  if [ "${HWC_OVERLAYS:-0}" = 1 ]; then NL_OVERLAYS=1; else DROP="$DROP|^ro.vendor.hwc.use_overlay_planes="; fi
+  log "hook: night light: i915 colour pipeline off, colour mode not forced, overlay planes $([ $NL_OVERLAYS = 1 ] && echo 'kept (HWC_OVERLAYS=1: no tint over video)' || echo 'off (video drawn by the GPU, tinted)')"
+}
+gbos_night_light_props() {
+  [ "$NL_I915" = 1 ] || return 0
+  echo "vendor.hwc.drm.enable_color_pipeline=false"
+  [ "$NL_OVERLAYS" = 1 ] || echo "ro.vendor.hwc.use_overlay_planes=false"
+}
+# --- end night light ---
+gbos_night_light_drop
 [ -n "$DEVICE_MODEL" ] && DROP="$DROP|^ro.product.model=|^ro.product.vendor.model=|^ro.product.marketname=|^ro.product.vendor.marketname="
 { grep -v -E "$DROP" /new/vendor/build.prop
   echo "ro.surface_flinger.has_wide_color_display=false"
   echo "ro.surface_flinger.has_HDR_display=false"
+  gbos_night_light_props
   if [ "${DRMHWC_VERBOSE:-0}" != 1 ]; then
     echo "log.tag.drmhwc=WARN"
     echo "persist.log.tag.drmhwc=WARN"
@@ -2023,7 +2051,7 @@ fi
 # default) and Google's Berberis (libndk_translation.so, activated by berberis_arm_or_arm64.rc). On AMD CPUs Houdini fails
 # to initialize (0x00010002), breaking every arm64-only app such as SettingsIntelligence (Settings search), so auto picks
 # Berberis there. NATIVE_BRIDGE in gbos.cfg: auto (default), houdini, ndk or berberis (try the other one when an ARM app fails;
-# Berberis also avoids Houdini's spinlock ANRs in some arm64 games on Intel).
+# Houdini's freezes in some arm64 games on Intel are fixed by libnb below; Berberis remains the other choice).
 gbos_native_bridge_pick() {
   case "${NATIVE_BRIDGE:-auto}" in
     houdini|libhoudini.so) echo houdini;;
@@ -2031,24 +2059,57 @@ gbos_native_bridge_pick() {
     *) if grep -q 'AuthenticAMD' "${CPUINFO:-/proc/cpuinfo}" 2>/dev/null; then echo ndk; else echo houdini; fi;;
   esac
 }
-# $1 = root of the mounted Android partitions (/new). Rewrites ro.dalvik.vm.native.bridge in the prop files that name the
-# other bridge (bind-mounted copies; the erofs images are untouched).
+# libnb (tools/libnb, SGNight/libnb, Apache-2.0): a shim that ART loads as the bridge. It loads Google's unmodified
+# libhoudini.so, fixes 7 bytes of it in memory (each checked first, so another Houdini build is left alone) and forwards
+# every call: 3 bytes end Houdini's workspace deadlock (ARM64 games freeze with "App isn't responding" or never draw a frame),
+# 4 skip its GenuineIntel checks (inert on Intel; on AMD they let Houdini start at all). LIBNB=0 in gbos.cfg = plain Houdini.
+# ART loads the bridge by name from the system linker namespace, so libnb.so goes into /system_ext/lib64 (an overlay; one on
+# /system/lib64 would hide the libraries bound there by early_patch.sh). Its tmpfs is under /dev, which stage0 carries into
+# the new root (a source in initramfs /tmp is deleted by switch_root). $1 = /new.
+gbos_libnb_stage() {
+  [ "${LIBNB:-1}" = 0 ] && { log "hook: native bridge: libnb off (LIBNB=0 in gbos.cfg), Houdini runs unpatched"; return 1; }
+  [ -s "${G:-/gbos}/libnb.so" ] || { log "hook: native bridge: libnb.so missing in gbos/, Houdini runs unpatched"; return 1; }
+  [ -d "$1/system_ext/lib64" ] || { log "hook: native bridge: no /system_ext/lib64 for libnb.so, Houdini runs unpatched"; return 1; }
+  _ln_tmp=${LIBNB_TMP:-/dev/.gbos-libnb}
+  if ! { mkdir -p "$_ln_tmp" && mount -t tmpfs -o size=4m,mode=0755 tmpfs "$_ln_tmp"; }; then
+    log "hook: native bridge: cannot make $_ln_tmp, Houdini runs unpatched"; return 1
+  fi
+  if ! { cp "$G/libnb.so" "$_ln_tmp/libnb.so" && chmod 0644 "$_ln_tmp/libnb.so" &&
+         mount -t overlay overlay -o "lowerdir=$_ln_tmp:$1/system_ext/lib64" "$1/system_ext/lib64"; }; then
+    umount "$_ln_tmp" 2>/dev/null; log "hook: native bridge: libnb overlay on /system_ext/lib64 failed, Houdini runs unpatched"; return 1
+  fi
+  # Arm64 executables (binfmt_misc -> /system/bin/houdini64): Google's init.houdini.rc registers them on the property value
+  # libhoudini.so, which no longer matches. /system/etc/init is the tmpfs copy made above, so its trigger is renamed in place.
+  # houdini64 links libhoudini.so itself, so that path keeps running Houdini unpatched (games use the app path above).
+  _ln_rc=$1/system/etc/init/init.houdini.rc
+  if [ -f "$_ln_rc" ] && grep -q '^on property:ro\.dalvik\.vm\.native\.bridge=libhoudini\.so$' "$_ln_rc"; then
+    sed 's/^on property:ro\.dalvik\.vm\.native\.bridge=libhoudini\.so$/on property:ro.dalvik.vm.native.bridge=libnb.so/' "$_ln_rc" > "$_ln_tmp/rc" \
+      && cat "$_ln_tmp/rc" 2>/dev/null > "$_ln_rc" || log "hook: native bridge: init.houdini.rc not writable, ARM64 executables (not apps) will not run"
+    rm -f "$_ln_tmp/rc"
+  fi
+  log "hook: native bridge: libnb.so $(sha256sum "$G/libnb.so" | cut -c1-12) staged in /system_ext/lib64 (logcat tag libnb shows the 7 patch checks)"
+  return 0
+}
+# $1 = root of the mounted Android partitions (/new). Rewrites ro.dalvik.vm.native.bridge in the prop files that name another
+# bridge (bind-mounted copies; the erofs images are untouched).
 gbos_native_bridge_apply() {
   _nb_want=$(gbos_native_bridge_pick)
-  case "$_nb_want" in ndk) _nb_lib=libndk_translation.so; _nb_old=libhoudini.so;; *) _nb_lib=libhoudini.so; _nb_old=libndk_translation.so;; esac
+  case "$_nb_want" in ndk) _nb_lib=libndk_translation.so;; *) _nb_lib=libhoudini.so;; esac
   if [ ! -f "$1/system/lib64/$_nb_lib" ] && [ ! -f "$1/vendor/lib64/$_nb_lib" ]; then
     log "hook: native bridge: $_nb_lib not in this image, left as it is (NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
     return 1
   fi
+  [ "$_nb_lib" = libhoudini.so ] && gbos_libnb_stage "$1" && _nb_lib=libnb.so
   _nb_i=0
   for _nb_f in "$1/system/build.prop" "$1/system/etc/prop.default" "$1/system_ext/etc/build.prop" "$1/product/etc/build.prop" "$1/vendor/default.prop" "$1/vendor/build.prop" "$1/odm/etc/build.prop"; do
-    [ -f "$_nb_f" ] && grep -q "^ro\.dalvik\.vm\.native\.bridge=$_nb_old\$" "$_nb_f" 2>/dev/null || continue
+    [ -f "$_nb_f" ] && grep -Eq '^ro\.dalvik\.vm\.native\.bridge=(libhoudini|libndk_translation|libnb)\.so$' "$_nb_f" 2>/dev/null || continue
+    grep -q "^ro\.dalvik\.vm\.native\.bridge=$_nb_lib\$" "$_nb_f" && continue
     _nb_i=$((_nb_i + 1))
-    sed "s/^ro\.dalvik\.vm\.native\.bridge=$_nb_old\$/ro.dalvik.vm.native.bridge=$_nb_lib/" "$_nb_f" > "${TMPDIR:-/tmp}/nb_prop_${_nb_i}.prop" \
+    sed -E "s/^ro\.dalvik\.vm\.native\.bridge=(libhoudini|libndk_translation|libnb)\.so$/ro.dalvik.vm.native.bridge=$_nb_lib/" "$_nb_f" > "${TMPDIR:-/tmp}/nb_prop_${_nb_i}.prop" \
       && mount --bind "${TMPDIR:-/tmp}/nb_prop_${_nb_i}.prop" "$_nb_f" \
       && log "hook: native bridge: switched to $_nb_lib in ${_nb_f#$1} (NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
   done
-  [ "$_nb_i" = 0 ] && log "hook: native bridge: $_nb_lib (no prop file named $_nb_old; NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
+  [ "$_nb_i" = 0 ] && log "hook: native bridge: $_nb_lib (already named in the prop files; NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
   return 0
 }
 # --- end native bridge ---
