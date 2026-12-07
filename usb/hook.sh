@@ -21,7 +21,7 @@ if [ ! -c /dev/null ]; then
 fi
 
 # Updater lab test (branch lab/updater-test only, never on main): the published test update changes this number
-log "hook: gbOS86 lab marker 71"
+log "hook: gbOS86 lab marker 72"
 
 # Reset one-shot MODE=live back to MODE=ask so subsequent boots prompt the user
 if [ -f "$G/gbos.cfg" ] && grep -q '^MODE=live' "$G/gbos.cfg" 2>/dev/null; then
@@ -516,7 +516,8 @@ gbos_generic_thermal_config() {
   done
   log "hook: thermal HAL: CPU package sensor x86_pkg_temp, report only ($_gt_done path(s))"
 }
-# Open thermal HAL (thermal/ in the repo, usb/gbos_thermal_hal on the stick), off unless THERMAL_HAL=1 in gbos.cfg. Google's Pixel
+# Open thermal HAL (thermal/ in the repo, usb/gbos_thermal_hal on the stick), on unless THERMAL_HAL=0 in gbos.cfg (a laptop's own
+# gbos.cfg is never updated, so an install older than the key gets the default too). Google's Pixel
 # thermal HAL reads zones that don't exist on a PC and retried thousands of times per boot (HANDOFF.md 2026-12-03). The open
 # one answers from /sys/class/thermal and stays quiet when there is nothing to read. Both register android.hardware.thermal.
 # IThermal/default, so Google's service is switched off by emptying its .rc (gbos_thermal_hal_hide_google). Not a bind over
@@ -524,7 +525,7 @@ gbos_generic_thermal_config() {
 # gbos_thermal_hal_select sets GBOS_THERMAL_HAL_RC (the gbos.rc service block) and leaves it empty when Google's HAL stays.
 gbos_thermal_hal_select() {
   GBOS_THERMAL_HAL_RC=
-  [ "${THERMAL_HAL:-0}" = 1 ] || { log "hook: thermal HAL: Google's (THERMAL_HAL=0)"; return 0; }
+  [ "${THERMAL_HAL:-1}" = 0 ] && { log "hook: thermal HAL: Google's (THERMAL_HAL=0)"; return 0; }
   if [ ! -x "$G/gbos_thermal_hal" ]; then
     log "hook: THERMAL_HAL=1 but gbos/gbos_thermal_hal is missing or not executable: Google's thermal HAL stays"
     return 0
@@ -537,7 +538,7 @@ service gbos_thermal_hal /postinstall/gbos/gbos_thermal_hal
     priority -10
     seclabel u:r:hal_thermal_default:s0
     interface aidl android.hardware.thermal.IThermal/default"
-  log "hook: thermal HAL: open gbos_thermal_hal selected (THERMAL_HAL=1)"
+  log "hook: thermal HAL: open gbos_thermal_hal selected (THERMAL_HAL=${THERMAL_HAL:-unset, default 1})"
 }
 # $1 = new root. Empties Google's thermal-service rc (its service and the property trigger that starts it).
 gbos_thermal_hal_hide_google() {

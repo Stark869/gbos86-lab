@@ -1,5 +1,5 @@
 #!/bin/sh
-# THERMAL_HAL wiring in usb/hook.sh: off by default, needs the binary, replaces Google's thermal-service rc only when selected.
+# THERMAL_HAL wiring in usb/hook.sh: on by default (also when gbos.cfg lacks the key), needs the binary, replaces Google's thermal-service rc only when selected.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -19,13 +19,15 @@ hide() { ( cd "$T" && gbos_thermal_hal_hide_google "$1" ); }
 reset() { rm -f "$T/log" "$T/mounts"; : > "$T/log"; : > "$T/mounts"; GBOS_THERMAL_HAL_RC=stale; }
 G=$T/gbos; mkdir -p "$G"
 
-# 1. default (THERMAL_HAL unset or 0): nothing selected, nothing mounted
-reset; unset THERMAL_HAL; gbos_thermal_hal_select; hide /new
-[ -z "$GBOS_THERMAL_HAL_RC" ] || bad "selected without THERMAL_HAL=1"
-[ ! -s "$T/mounts" ] || bad "mounted without THERMAL_HAL=1"
-grep -q 'Google.s (THERMAL_HAL=0)' "$T/log" || bad "no log line for the default"
-reset; THERMAL_HAL=0; gbos_thermal_hal_select
+# 1. THERMAL_HAL=0: nothing selected, nothing mounted, said so
+reset; THERMAL_HAL=0; gbos_thermal_hal_select; hide /new
 [ -z "$GBOS_THERMAL_HAL_RC" ] || bad "selected with THERMAL_HAL=0"
+[ ! -s "$T/mounts" ] || bad "mounted with THERMAL_HAL=0"
+grep -q 'Google.s (THERMAL_HAL=0)' "$T/log" || bad "no log line for THERMAL_HAL=0"
+# unset (a laptop's gbos.cfg from before the key) with no binary: wants the open HAL, keeps Google's, loudly
+reset; unset THERMAL_HAL; gbos_thermal_hal_select; hide /new
+[ -z "$GBOS_THERMAL_HAL_RC" ] && [ ! -s "$T/mounts" ] || bad "selected (unset) with no binary"
+grep -q 'gbos/gbos_thermal_hal is missing' "$T/log" || bad "unset THERMAL_HAL did not default to the open HAL"
 
 # 2. THERMAL_HAL=1 but no binary (or not executable): Google's HAL stays, loudly
 reset; THERMAL_HAL=1; gbos_thermal_hal_select; hide /new
@@ -44,7 +46,12 @@ grep -q '^    seclabel u:r:hal_thermal_default:s0$' "$T/rc" || bad "no seclabel 
 grep -q '^    interface aidl android.hardware.thermal.IThermal/default$' "$T/rc" || bad "no interface line"
 grep -q '^    user system$' "$T/rc" || bad "user"
 ! grep -q '\$' "$T/rc" || bad "a \$ in the rc text would be a property reference in init"
-grep -q 'open gbos_thermal_hal selected' "$T/log" || bad "no selection log line"
+grep -q 'open gbos_thermal_hal selected (THERMAL_HAL=1)' "$T/log" || bad "no selection log line"
+# unset with the binary: the open HAL too (the default)
+reset; unset THERMAL_HAL; gbos_thermal_hal_select
+[ -n "$GBOS_THERMAL_HAL_RC" ] || bad "unset THERMAL_HAL did not select the open HAL"
+grep -q 'open gbos_thermal_hal selected (THERMAL_HAL=unset, default 1)' "$T/log" || bad "no log line for the unset default"
+THERMAL_HAL=1
 GBOS_THERMAL_HAL_RC=$GBOS_THERMAL_HAL_RC hide /new
 grep -q 'mount --bind /tmp/empty.rc /new/vendor/etc/init/android.hardware.thermal-service.pixel.rc' "$T/mounts" || bad "Google's rc not emptied"
 grep -q "Google's android.hardware.thermal-service.pixel not started" "$T/log" || bad "no hide log line"
@@ -54,7 +61,7 @@ reset; gbos_thermal_hal_select; FAIL_MOUNT=1 hide /new; FAIL_MOUNT=0
 grep -q 'cannot hide Google.s thermal-service rc' "$T/log" || bad "failed hide not logged"
 
 # 5. static wiring
-grep -Eq '^THERMAL_HAL=0$' "$ROOT/usb/gbos.cfg" || bad "usb/gbos.cfg must carry an uncommented THERMAL_HAL=0 (default off)"
+grep -Eq '^THERMAL_HAL=1$' "$ROOT/usb/gbos.cfg" || bad "usb/gbos.cfg must carry an uncommented THERMAL_HAL=1 (the open HAL is the default)"
 grep -Fq '$GBOS_THERMAL_HAL_RC' "$ROOT/usb/hook.sh" || bad "gbos.rc heredoc does not include GBOS_THERMAL_HAL_RC"
 grep -Eq '^ *gbos_thermal_hal_select$' "$ROOT/usb/hook.sh" || bad "hook.sh never calls gbos_thermal_hal_select"
 grep -Eq '^gbos_thermal_hal_hide_google /new$' "$ROOT/usb/hook.sh" || bad "hook.sh never calls gbos_thermal_hal_hide_google"
