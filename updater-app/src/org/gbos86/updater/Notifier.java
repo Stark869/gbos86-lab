@@ -7,12 +7,13 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 
-/** The two notification channels: "Updates available" (the check at startup / daily) and "Download progress" (the download service). */
+/** The notification channels: "Updates available" (the check at startup / daily), "Download progress" (the download service) and
+ *  (lab) "Google releases" (GoogleCheck: Google released a newer Googlebook OS build). */
 final class Notifier {
     private Notifier() {}
 
-    static final String CH_UPDATES = "updates", CH_PROGRESS = "progress";
-    static final int ID_AVAILABLE = 1, ID_PROGRESS = 2, ID_DONE = 3;
+    static final String CH_UPDATES = "updates", CH_PROGRESS = "progress", CH_GOOGLE = "google";
+    static final int ID_AVAILABLE = 1, ID_PROGRESS = 2, ID_DONE = 3, ID_GOOGLE = 4;
 
     static void channels(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
@@ -20,8 +21,11 @@ final class Notifier {
         a.setDescription("A new gbOS86 system update was published");
         NotificationChannel b = new NotificationChannel(CH_PROGRESS, "Download progress", NotificationManager.IMPORTANCE_LOW);
         b.setDescription("While an update downloads and is copied to the system partition");
+        NotificationChannel g = new NotificationChannel(CH_GOOGLE, "Google releases", NotificationManager.IMPORTANCE_DEFAULT);
+        g.setDescription("Google released a newer Googlebook OS build than this laptop runs");
         nm.createNotificationChannel(a);
         nm.createNotificationChannel(b);
+        nm.createNotificationChannel(g);
     }
 
     static PendingIntent openApp(Context c) {

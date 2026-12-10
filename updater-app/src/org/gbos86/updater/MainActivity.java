@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView updateStatusTitle, updateStatusSubtitle, notesView, progressView;
     private TextView laptopView, integrityView, integrityBadge, folderView, folderSummaryView;
-    private TextView googleTitle, googleDetail, googleStatus, reportStatus;
+    private TextView googleTitle, googleDetail, googleStatus, googleWatch, reportStatus;
     private android.widget.EditText reportText;
     private Button reportButton, reportIssueButton, reportShareButton;
     private String reportIssueUrl;
@@ -211,6 +211,12 @@ public class MainActivity extends Activity {
         googleStatus.setTextIsSelectable(true);
         googleStatus.setPadding(0, M3.dp(this, 8), 0, 0);
         googleCard.addView(googleStatus);
+        // lab: GoogleCheck's last answer (did Google release a newer build than this one?)
+        googleWatch = M3.bodySmall(this, "");
+        googleWatch.setTextIsSelectable(true);
+        googleWatch.setPadding(0, M3.dp(this, 8), 0, 0);
+        googleCard.addView(googleWatch);
+        showGoogleWatch();
         LinearLayout googleActions = new LinearLayout(this);
         googleActions.setOrientation(LinearLayout.HORIZONTAL);
         googleActions.setPadding(0, M3.dp(this, 14), 0, 0);
@@ -396,6 +402,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         visible = true;
+        showGoogleWatch();   // the switch may have changed in Settings
         tick();
     }
 
@@ -494,6 +501,12 @@ public class MainActivity extends Activity {
                         notesContainer.setVisibility(View.GONE);
                     });
                 }
+                if (GoogleCheck.enabled(this) && (userAsked || System.currentTimeMillis() - GoogleCheck.lastTime(this) > 6 * 3600 * 1000L)) {
+                    ui.post(() -> googleWatch.setText("Asking Google whether it released a newer build ..."));
+                    Updater.Decision d = decision;
+                    GoogleCheck.run(this, d != null && d.feed != null ? d.feed.googleBuild : 0, true);
+                    ui.post(this::showGoogleWatch);
+                }
             } catch (Root.NoService e) {
                 ui.post(() -> {
                     laptopView.setText(e.getMessage());
@@ -524,6 +537,16 @@ public class MainActivity extends Activity {
         String v = Updater.installedGoogleVersion(i);
         googleTitle.setText("Googlebook OS " + Feed.googleName(v, i.googleBuild));
         googleDetail.setText(v != null ? "Version " + v : "Version unknown");
+    }
+
+    /** Lab: GoogleCheck's last answer under the Googlebook OS card, with its time. */
+    private void showGoogleWatch() {
+        if (!GoogleCheck.enabled(this)) { googleWatch.setVisibility(View.GONE); return; }
+        googleWatch.setVisibility(View.VISIBLE);
+        String t = GoogleCheck.lastText(this);
+        long when = GoogleCheck.lastTime(this);
+        googleWatch.setText(t.isEmpty() ? "Google's new builds: not checked yet."
+                : "Google's new builds (" + android.text.format.DateUtils.getRelativeTimeSpanString(when) + "): " + t);
     }
 
     /** The Googlebook OS card: is a newer Google build published (inside a gbOS86 update), and can it be downloaded from Google? */

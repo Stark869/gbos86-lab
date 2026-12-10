@@ -12,6 +12,7 @@ import org.gbos86.updater.core.Feed;
 /**
  * The automatic update check: once after the laptop starts (BootReceiver) and, if wanted, once a day. Waits for a network, reads
  * the signed feed, and shows a notification when an update newer than the installed one (and not announced before) is published.
+ * Lab: then asks Google whether it released a newer Googlebook OS build (GoogleCheck), also when the feed could not be read.
  * It never downloads the update itself.
  */
 public class CheckJob extends JobService {
@@ -70,15 +71,24 @@ public class CheckJob extends JobService {
 
     static void check(Context c) throws Exception {
         if (UpdateService.State.running) return;
-        Updater.Info i = Updater.info(c);
-        Feed f = Updater.fetchFeed(c, i);
-        Updater.Decision d = Updater.decide(c, i, null, f);
-        Prefs.get(c).edit().putString("last_check", d.message).putLong("last_check_time", System.currentTimeMillis()).apply();
-        long told = Prefs.get(c).getLong("notified_seq", 0);
-        if ((d.kind == Updater.Kind.AVAILABLE || d.kind == Updater.Kind.BLOCKED) && f.seq > told) {
-            String text = d.message + (f.notes().isEmpty() ? "" : "\n\nWhat's new: " + String.join("; ", f.notes()));
-            Notifier.show(c, Notifier.ID_AVAILABLE, Notifier.CH_UPDATES, f.name() + " available", text);
-            Prefs.get(c).edit().putLong("notified_seq", f.seq).apply();
+        long feedBuild = 0;
+        Exception feedError = null;
+        try {
+            Updater.Info i = Updater.info(c);
+            Feed f = Updater.fetchFeed(c, i);
+            feedBuild = f.googleBuild;
+            Updater.Decision d = Updater.decide(c, i, null, f);
+            Prefs.get(c).edit().putString("last_check", d.message).putLong("last_check_time", System.currentTimeMillis()).apply();
+            long told = Prefs.get(c).getLong("notified_seq", 0);
+            if ((d.kind == Updater.Kind.AVAILABLE || d.kind == Updater.Kind.BLOCKED) && f.seq > told) {
+                String text = d.message + (f.notes().isEmpty() ? "" : "\n\nWhat's new: " + String.join("; ", f.notes()));
+                Notifier.show(c, Notifier.ID_AVAILABLE, Notifier.CH_UPDATES, f.name() + " available", text);
+                Prefs.get(c).edit().putLong("notified_seq", f.seq).apply();
+            }
+        } catch (Exception e) {
+            feedError = e;
         }
+        if (GoogleCheck.enabled(c)) GoogleCheck.run(c, feedBuild, true);
+        if (feedError != null) throw feedError;
     }
 }

@@ -109,6 +109,12 @@ public class SettingsActivity extends Activity {
         schedCard.addView(M3.divider(this));
         schedCard.addView(checkTile("Check once a day", Prefs.CHECK_DAILY, true,
                 "Schedules a low-power background check every 24 hours."));
+        schedCard.addView(M3.divider(this));
+        schedCard.addView(checkTile("Tell me when Google releases a new build", Prefs.GOOGLE_WATCH, true,
+                "With the checks above, asks Google whether it released a newer Googlebook OS build than this laptop runs: Google's "
+                        + "recovery image list (dl.google.com) and Google's update server, which tells this build about a new version "
+                        + "first (usually a ~120 MB delta). The update server receives this build's name and date only (no serial "
+                        + "number, address or account). One notification per new build; nothing is downloaded or installed."));
         contentCol.addView(schedCard);
         addMarginBottom(schedCard, 16);
 

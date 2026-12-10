@@ -57,6 +57,32 @@ public final class Http {
         }
     }
 
+    /** POSTs body (with the given headers, name/value pairs) and returns the answer, at most max bytes (GoogleWatch's check-in). */
+    public static byte[] post(String url, byte[] body, int max, String... headers) throws IOException {
+        HttpURLConnection c = open(url, 0, null);
+        try {
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            for (int i = 0; i + 1 < headers.length; i += 2) c.setRequestProperty(headers[i], headers[i + 1]);
+            c.setFixedLengthStreamingMode(body.length);
+            try (java.io.OutputStream o = c.getOutputStream()) { o.write(body); }
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code + " for " + url);
+            try (InputStream in = c.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    if (out.size() > max) throw new IOException("too big: " + url);
+                }
+                return out.toByteArray();
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
     /** HEAD-like status check (GET without reading the body): 200 -> true, 404/422 -> false, otherwise an exception. */
     public static boolean exists(String url) throws IOException {
         HttpURLConnection c = open(url, 0, null);

@@ -87,6 +87,16 @@ public final class GoogleImage {
 
     /** The biggest entry of the zip (the disk image), from the central directory (zip64 aware). */
     static Entry biggestEntry(Source s) throws IOException {
+        Entry best = null;
+        for (Entry x : entries(s)) if (best == null || x.size > best.size) best = x;
+        if (best == null) throw new IOException("the zip is empty");
+        if ((best.flags & 1) != 0) throw new IOException("the zip entry is encrypted");
+        if (best.method != 0 && best.method != 8) throw new IOException("unsupported zip compression " + best.method);
+        return best;
+    }
+
+    /** Every entry of the zip, from the central directory (zip64 aware): two small reads at the end of the file. */
+    static List<Entry> entries(Source s) throws IOException {
         long len = s.length();
         int tailLen = (int) Math.min(len, 65536 + 22 + 20 + 56);
         byte[] tail = read(s, len - tailLen, tailLen);
@@ -108,7 +118,7 @@ public final class GoogleImage {
         }
         if (cdSize > (16 << 20) || entries > 100000) throw new IOException("zip directory too big");
         ByteBuffer cd = le(read(s, cdOff, (int) cdSize));
-        Entry best = null;
+        List<Entry> all = new ArrayList<>();
         int p = 0;
         for (long i = 0; i < entries; i++) {
             if (cd.getInt(p) != 0x02014b50) throw new IOException("bad zip directory");
@@ -134,13 +144,10 @@ public final class GoogleImage {
                 }
                 q += 4 + sz;
             }
-            if (best == null || x.size > best.size) best = x;
+            all.add(x);
             p += 46 + nl + xl + cl;
         }
-        if (best == null) throw new IOException("the zip is empty");
-        if ((best.flags & 1) != 0) throw new IOException("the zip entry is encrypted");
-        if (best.method != 0 && best.method != 8) throw new IOException("unsupported zip compression " + best.method);
-        return best;
+        return all;
     }
 
     /** Stream of the entry's uncompressed bytes. */

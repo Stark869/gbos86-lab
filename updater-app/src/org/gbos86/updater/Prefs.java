@@ -10,6 +10,8 @@ final class Prefs {
 
     static final String CHECK_BOOT = "check_boot", CHECK_DAILY = "check_daily", PRUNE_LOGS = "prune_logs", SOURCE = "source";
     static final String EXP_GOOGLE = "exp_google_direct";
+    /** Lab: GoogleCheck (tell the user when Google releases a newer build), on by default. */
+    static final String GOOGLE_WATCH = "google_watch";
 
     static SharedPreferences get(Context c) { return c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
 
