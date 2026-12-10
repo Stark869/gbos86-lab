@@ -155,6 +155,34 @@ gbos_volkeys_load() {
   fi
 }
 
+# --- wwan load (tested by tools/test_wwan.sh) ---
+# Built-in LTE/GPS modems: the kernel has no modem drivers, so gbos/kmod/wwan carries the kernel's own cdc-wdm, qmi_wwan,
+# cdc_mbim, usbserial, usb_wwan, option, qcserial (kernel/gbos_wwan/build.sh, built for this kernel). Loaded only where a known
+# modem is plugged in: Dell DW5821e (413c:81d7, Qualcomm X20; Latitude 7320 and other Latitudes). WWAN in gbos.cfg:
+#   auto (default) known modems only     1  load them anyway (another modem)     0  never
+# After loading, the modem has /dev/cdc-wdmN (QMI or MBIM control) and /dev/ttyUSB* (AT, NMEA). Data and GPS need a service on
+# top (not yet). Logs one line with what appeared.
+gbos_wwan_load() {
+  sys=${GBOS_SYSFS_ROOT:-/sys}; _ww=${WWAN:-auto}; _wf=
+  [ "$_ww" = 0 ] && return 0
+  for _wd in "$sys"/bus/usb/devices/*; do
+    [ -f "$_wd/idVendor" ] || continue
+    case "$(cat "$_wd/idVendor" 2>/dev/null):$(cat "$_wd/idProduct" 2>/dev/null)" in 413c:81d7) _wf="${_wf:+$_wf }413c:81d7" ;; esac
+  done
+  [ -n "$_wf" ] || [ "$_ww" = 1 ] || return 0
+  _wk=$G/kmod/wwan
+  [ -d "$_wk" ] || { log "hwdetect: wwan: modem ${_wf:-(WWAN=1)} but $_wk missing"; return 0; }
+  for _wm in usbnet cdc_ether cdc_ncm; do grep -q "^$_wm " /proc/modules 2>/dev/null || ${GBOS_MODPROBE:-modprobe} "$_wm" 2>/dev/null; done
+  _wok=; _wbad=
+  for _wm in cdc-wdm usbserial usb_wwan option qcserial qmi_wwan cdc_mbim; do
+    grep -q "^$(echo "$_wm" | tr - _) " /proc/modules 2>/dev/null && { _wok="$_wok $_wm"; continue; }
+    if ${GBOS_INSMOD:-insmod} "$_wk/$_wm.ko" 2>/dev/null; then _wok="$_wok $_wm"; else _wbad="$_wbad $_wm"; fi
+  done
+  sleep 1
+  log "hwdetect: wwan: modem ${_wf:-(WWAN=1)}: loaded${_wok:- none}${_wbad:+, FAILED$_wbad}; $(ls /dev/cdc-wdm* /dev/ttyUSB* 2>/dev/null | tr '\n' ' ')"
+}
+# --- end wwan load ---
+
 # Button key log for logs/boot-N/keys.txt (gbos.rc service gbos_keylog): what the power, volume and other hardware buttons send.
 # Logs every event of the button devices (Intel HID, Dell WMI hotkeys, ACPI power/sleep buttons, gpio-keys: none of them carries
 # typed text) and, from any other device, only KEY_POWER / KEY_VOLUMEUP / KEY_VOLUMEDOWN / KEY_MUTE. Never other keys.
