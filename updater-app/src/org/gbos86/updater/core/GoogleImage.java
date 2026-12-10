@@ -359,6 +359,14 @@ public final class GoogleImage {
 
     /** Whole-file and per-partition sha256 against the feed. */
     static void verify(File out, SuperImage plan, Feed feed, Util.Progress p, Util.Cancel cancel) throws IOException {
+        String[] sha = new String[feed.googleParts.size()];
+        for (int i = 0; i < sha.length; i++) sha[i] = feed.googleParts.get(i).sha256;
+        verify(out, plan, sha, feed.googleSuper.sha256, p, cancel);
+    }
+
+    /** Re-reads out: each partition must have its sha256 (partSha, in plan order), and the whole image superSha when not null. */
+    static void verify(File out, SuperImage plan, String[] partSha, String superSha, Util.Progress p, Util.Cancel cancel) throws IOException {
+        if (out.length() != plan.total) { out.delete(); throw new IOException("super.img has the wrong size"); }
         MessageDigest whole = Util.sha256();
         byte[] buf = new byte[1 << 20];
         String bad = null;
@@ -371,11 +379,11 @@ public final class GoogleImage {
                 SuperImage.Placed pl = plan.parts.get(i);
                 MessageDigest md = Util.sha256();
                 pos += feed(in, whole, md, pl.alignedSize, buf, cancel);
-                if (bad == null && !Util.hex(md.digest()).equals(feed.googleParts.get(i).sha256)) bad = pl.name;
+                if (bad == null && !Util.hex(md.digest()).equals(partSha[i])) bad = pl.name;
                 if (p != null) p.update("checking super.img", pos, plan.total);
             }
         }
-        if (bad != null || !Util.hex(whole.digest()).equals(feed.googleSuper.sha256)) {
+        if (bad != null || (superSha != null && !Util.hex(whole.digest()).equals(superSha))) {
             out.delete();
             throw new IOException(bad != null ? "Google's " + bad + " is not the one the update was made for (different data)"
                     : "the rebuilt super.img does not match the update");

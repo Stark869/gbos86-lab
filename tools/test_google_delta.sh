@@ -6,6 +6,7 @@
 # build, installer/ota from tools/fetch_ota_runtime.sh) through usb/sysupdate.sh super-part and ota_extractor, exactly as the app
 # does, and checks the new super.img against LINES (the new build's google_part/google_super lines, tools/super_parts.py).
 # Default data: build/ota/e2e/old, build/ota/pkg-*.zip, build/ota/e2e/new/google.txt (skipped with a note when missing).
+# Then the same without the feed: buildSuperDirect, from Google's signed proof in PKG and usb/google-ota.pub (DIRECT_ONLY=1: only this).
 # Needs ~12 GB free next to G for the run (new super.img + one partition's source and result).
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,15 +47,25 @@ good | body; sed -i 1s/1$/2/ "$L/body"; sign list.header
 java -cp "$T/cls" org.gbos86.updater.core.GoogleDeltaTest list "$L" || die "delta list"
 
 # Google's real delta
-G=${1:-$ROOT/build/ota/e2e/old}
-PKG=${2:-$(ls "$ROOT"/build/ota/pkg-*.zip 2>/dev/null | head -n 1)}
-LINES=${3:-$ROOT/build/ota/e2e/new/google.txt}
+# build/ is not in git: in a worktree, take the main checkout's
+MAIN=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir 2>/dev/null || echo .git)/.." 2>/dev/null && pwd) || MAIN=$ROOT
+[ -d "$ROOT/build/ota" ] && MAIN=$ROOT
+G=${1:-$MAIN/build/ota/e2e/old}
+PKG=${2:-$(ls "$MAIN"/build/ota/pkg-*.zip 2>/dev/null | head -n 1)}
+LINES=${3:-$MAIN/build/ota/e2e/new/google.txt}
 if [ -f "$G/super.img" ] && [ -n "$PKG" ] && [ -f "$PKG" ] && [ -f "$LINES" ] && [ -f "$G/installer/ota/bin/ota_extractor" ]; then
   W=$(dirname "$G")/delta-test.work
   rm -rf "$W"; mkdir -p "$W"
-  java -cp "$T/cls" org.gbos86.updater.core.GoogleDeltaTest e2e "$G" "$PKG" "$LINES" "$W" "$ROOT/usb/sysupdate.sh"; R=$?
+  if [ -z "${DIRECT_ONLY:-}" ]; then
+    java -cp "$T/cls" org.gbos86.updater.core.GoogleDeltaTest e2e "$G" "$PKG" "$LINES" "$W" "$ROOT/usb/sysupdate.sh"; R=$?
+    [ $R = 0 ] || { rm -rf "$W"; die "Google delta end to end"; }
+  fi
+  # the same from Google's signature alone (phase 1 of docs/google-direct-update-study.md), with usb/google-ota.pub
+  openssl genrsa -3 -out "$T/o.pem" 2048 2>/dev/null
+  printf 'gbos86-google-ota-key 1\nrsa 2048 3 %s\n' "$(openssl rsa -in "$T/o.pem" -noout -modulus | sed 's/^Modulus=//')" > "$T/other.pub"
+  java -cp "$T/cls" org.gbos86.updater.core.GoogleDeltaTest direct "$G" "$PKG" "$ROOT/usb/google-ota.pub" "$T/other.pub" "$LINES" "$W" "$ROOT/usb/sysupdate.sh"; R=$?
   rm -rf "$W"
-  [ $R = 0 ] || die "Google delta end to end"
+  [ $R = 0 ] || die "Google delta, direct from Google's signature"
 else
   echo "note: no Google data for the end-to-end run ($G/super.img, build/ota/pkg-*.zip, $LINES, $G/installer/ota): skipped"
 fi

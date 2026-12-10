@@ -165,8 +165,20 @@ two signatures; refused for a wrong key, a changed manifest or signature, bad si
 bad partition, a short hash, no partitions, no timestamp; unknown fields skipped), plus Google's real proof when it is on
 the PC.
 
-Next: step 2, `GoogleDelta` without the feed (the target hashes from the proof, the pre-state checked against the installed
-partitions' sha256 = the proof's old hashes).
+**Step 2, the Google delta without our feed (done 2026-12-10, lab, PC-tested).** `GoogleDelta.buildSuperDirect` reads the proof
+at the start of `payload.bin`, checks it with `google-ota.pub` before reading anything else, and takes the partition list
+from the installed `super.layout` (same names, same order). Then for each partition:
+* the installed one must have the proof's signed old sha256;
+* `ota_extractor` applies the delta;
+* the result must have the signed new sha256, and super.img is re-read and checked partition by partition.
+
+There is no whole-image hash (no one published one), but the bytes are the same: on Google's real 16833189 → 17068098 delta it
+made a super.img byte-identical to the feed path's (`f4970675...`, about 2 min on the PC). It refuses another key, one changed
+manifest byte, and a layout partition Google's update lacks ("needs a gbOS86 port"), with nothing left behind. The feed path now
+goes through the same code (`GoogleDelta.Target`). `tools/test_google_delta.sh` (`DIRECT_ONLY=1` for only this).
+
+Next: step 3, the port check on the laptop (the new partitions against `patched/MANIFEST`'s originals and hook.sh's anchors),
+then step 4, the `local-google` set in `sysupdate.sh`. The app has no button for it yet.
 
 ## 7. Recommendation
 

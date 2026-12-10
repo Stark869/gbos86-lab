@@ -287,32 +287,119 @@ public final class GoogleDelta {
     }
 
     /**
-     * Builds out (super.img) for the feed's google_part list from the delta package pkg. work is an empty folder of the app's own
-     * (the sources and results go there, one partition at a time). Throws with a plain message when anything differs from what the
-     * signed feed says; out is deleted on failure.
+     * What super.img must hold: its partitions (names as in super.layout, e.g. system_a), each one's size and sha256, and the whole
+     * image's sha256 when someone published it (the feed's google_super; null for a direct install from Google, where each partition
+     * is checked against Google's signed hash instead).
      */
+    public static final class Target {
+        public final String[] names, sha256;
+        public final long[] bytes;
+        public final long superBytes;
+        public final String superSha256;
+        Target(String[] names, long[] bytes, String[] sha256, long superBytes, String superSha256) {
+            this.names = names; this.bytes = bytes; this.sha256 = sha256; this.superBytes = superBytes; this.superSha256 = superSha256;
+        }
+
+        public static Target of(Feed feed) throws IOException {
+            if (!feed.canRebuildSuper()) throw new IOException("this update does not say how to rebuild super.img");
+            int n = feed.googleParts.size();
+            String[] names = new String[n], sha = new String[n];
+            long[] bytes = new long[n];
+            for (int i = 0; i < n; i++) {
+                Feed.Part fp = feed.googleParts.get(i);
+                names[i] = fp.name; bytes[i] = fp.bytes; sha[i] = fp.sha256;
+            }
+            return new Target(names, bytes, sha, feed.googleSuper.bytes, feed.googleSuper.sha256);
+        }
+
+        /**
+         * Google's signed proof, for the partitions the installed super.img has (layoutNames, in super.layout's order: the new
+         * super.img keeps the same partitions in the same order, as tools/make_super.py would).
+         */
+        public static Target of(GoogleProof proof, List<String> layoutNames) throws IOException {
+            int n = layoutNames.size();
+            if (n == 0 || n > 6) throw new IOException("the installed super.layout names " + n + " partitions");
+            String[] names = new String[n], sha = new String[n];
+            long[] bytes = new long[n];
+            for (int i = 0; i < n; i++) {
+                String ln = layoutNames.get(i);
+                if (!ln.matches("[a-z0-9_]+_a")) throw new IOException("unexpected partition " + ln + " in super.layout");
+                GoogleProof.Part gp = proof.part(ln.substring(0, ln.length() - 2));
+                if (gp == null) throw new IOException("Google's update has no " + ln + ": this build needs a gbOS86 port");
+                names[i] = ln; bytes[i] = gp.newSize; sha[i] = gp.newSha256;
+            }
+            return new Target(names, bytes, sha, -1, null);
+        }
+    }
+
+    /** Builds out (super.img) for the feed's google_part list (see buildSuper with a Target). */
     public static void buildSuper(File pkg, Feed feed, PartSource src, Runner run, File work, File out, Util.Progress p,
                                   Util.Cancel cancel) throws IOException {
-        if (!feed.canRebuildSuper()) throw new IOException("this update does not say how to rebuild super.img");
+        Target t = Target.of(feed);
+        buildSuper(pkg, t, readPayload(pkg), src, run, work, out, p, cancel);
+    }
+
+    /**
+     * A direct install from Google (docs/google-direct-update-study.md, phase 1): no gbOS86 feed names the result. The proof at the
+     * start of payload.bin must carry Google's signature (key: gbos/google-ota.pub), and every partition is made and checked against
+     * the hashes Google signed: the installed one against the proof's old hash, the result against its new hash. Returns the proof
+     * (for its max_timestamp and the full partition list); throws before anything is read or written when the proof is not good.
+     */
+    public static GoogleProof buildSuperDirect(File pkg, GoogleProof.Key key, List<String> layoutNames, PartSource src, Runner run, File work,
+                                               File out, Util.Progress p, Util.Cancel cancel) throws IOException {
         Payload pl = readPayload(pkg);
-        int n = feed.googleParts.size();
-        String[] names = new String[n];
-        long[] sizes = new long[n];
+        GoogleProof proof = GoogleProof.verify(readProof(pkg, pl.offset), key);
+        // the signed values only: the unsigned parse above is used for payload.bin's place
+        pl.parts.clear();
+        for (GoogleProof.Part gp : proof.parts) {
+            PartInfo pi = new PartInfo(gp.name);
+            pi.newSize = gp.newSize; pi.newSha = gp.newSha256;
+            if (gp.oldSha256 != null) { pi.oldSize = gp.oldSize; pi.oldSha = gp.oldSha256; }
+            pl.parts.put(gp.name, pi);
+        }
+        buildSuper(pkg, Target.of(proof, layoutNames), pl, src, run, work, out, p, cancel);
+        return proof;
+    }
+
+    /** payload.bin's header, manifest and metadata signature (= payload_metadata.bin), read from the package at payload.bin's place. */
+    static byte[] readProof(File pkg, long payloadOffset) throws IOException {
+        try (RandomAccessFile f = new RandomAccessFile(pkg, "r")) {
+            byte[] head = new byte[24];
+            f.seek(payloadOffset);
+            f.readFully(head);
+            ByteBuffer hb = ByteBuffer.wrap(head);
+            long ms = hb.getLong(12), ss = hb.getInt(20) & 0xffffffffL;
+            if (ms <= 0 || ss <= 0 || 24 + ms + ss > GoogleProof.MAX_SIZE || payloadOffset + 24 + ms + ss > f.length())
+                throw new IOException("payload.bin: bad header sizes");
+            byte[] proof = new byte[(int) (24 + ms + ss)];
+            f.seek(payloadOffset);
+            f.readFully(proof);
+            return proof;
+        }
+    }
+
+    /**
+     * Builds out (super.img) for t from the delta package pkg (pl: its payload, partition sources and results). work is an empty
+     * folder of the app's own (the sources and results go there, one partition at a time). Throws with a plain message when anything
+     * differs from what t says; out is deleted on failure.
+     */
+    static void buildSuper(File pkg, Target t, Payload pl, PartSource src, Runner run, File work, File out, Util.Progress p,
+                           Util.Cancel cancel) throws IOException {
+        int n = t.names.length;
+        String[] names = t.names;
+        long[] sizes = t.bytes;
         PartInfo[] infos = new PartInfo[n];
         for (int i = 0; i < n; i++) {
-            Feed.Part fp = feed.googleParts.get(i);
-            names[i] = fp.name;
-            sizes[i] = fp.bytes;
-            String pn = fp.name.endsWith("_a") ? fp.name.substring(0, fp.name.length() - 2) : fp.name;
+            String pn = names[i].endsWith("_a") ? names[i].substring(0, names[i].length() - 2) : names[i];
             PartInfo pi = pl.parts.get(pn);
             if (pi == null) throw new IOException("Google's delta has no " + pn);
-            if (pi.newSize != fp.bytes || !fp.sha256.equals(pi.newSha))
+            if (pi.newSize != sizes[i] || !t.sha256[i].equals(pi.newSha))
                 throw new IOException("Google's delta makes a different " + pn + " than the update expects (not the same Google build)");
             if (pi.oldSize <= 0 || pi.oldSha == null) throw new IOException("Google's package has a full " + pn + ", not a delta");
             infos[i] = pi;
         }
         SuperImage plan = SuperImage.plan(names, sizes);
-        if (plan.total != feed.googleSuper.bytes) throw new IOException("internal: the planned super.img size differs from the feed's");
+        if (t.superBytes >= 0 && plan.total != t.superBytes) throw new IOException("internal: the planned super.img size differs from the feed's");
         File dir = out.getAbsoluteFile().getParentFile();
         long need = plan.total + workSpace(pl);
         if (dir.getUsableSpace() < need)
@@ -370,7 +457,7 @@ public final class GoogleDelta {
             deleteTree(res);
             deleteTree(new File(work, "tmp"));
         }
-        GoogleImage.verify(out, plan, feed, p, cancel);
+        GoogleImage.verify(out, plan, t.sha256, t.superSha256, p, cancel);
     }
 
     static void deleteTree(File f) {

@@ -13,6 +13,9 @@ import java.util.List;
  *   list DIR          the signed delta list: DIR holds key.mod and list.good / list.* files signed by the script
  *   e2e G PKG LINES WORK SYSUPDATE   applies Google's real delta PKG to the installed set G (super.img, super.layout, installer/ota)
  *                     through usb/sysupdate.sh super-part and ota_extractor, and checks the result against the feed lines LINES
+ *   direct G PKG KEY OTHERKEY LINES WORK SYSUPDATE   the same without the feed (buildSuperDirect): Google's signed proof in PKG,
+ *                     checked with KEY (usb/google-ota.pub); refused with OTHERKEY, with one changed manifest byte, and for a layout
+ *                     naming a partition Google's update does not have; the result must equal the feed path's (LINES' google_super)
  */
 public final class GoogleDeltaTest {
     static int failed;
@@ -134,8 +137,68 @@ public final class GoogleDeltaTest {
         out2.delete();
     }
 
+    static List<String> layout(File g) throws IOException {
+        List<String> names = new ArrayList<>();
+        for (String l : new String(Files.readAllBytes(new File(g, "super.layout").toPath()), StandardCharsets.US_ASCII).split("\n"))
+            if (!l.trim().isEmpty()) names.add(l.trim().split(" ")[0]);
+        return names;
+    }
+
+    static GoogleDelta.PartSource never = (name, bytes, dir) -> { throw new IOException("the installed partitions must not be read"); };
+    static GoogleDelta.Runner noRun = (a, b, c, d, e, x) -> { throw new IOException("the runner must not run"); };
+
+    static String refusedDirect(File pkg, GoogleProof.Key k, List<String> names, File w) {
+        w.mkdirs();
+        File out = new File(w, "super.img");
+        try {
+            GoogleDelta.buildSuperDirect(pkg, k, names, never, noRun, w, out, null, null);
+            return null;
+        } catch (IOException e) {
+            return out.exists() ? "left a super.img behind" : e.getMessage();
+        }
+    }
+
+    static void direct(File g, File pkg, File keyFile, File otherKey, File lines, File work, File sysupdate) throws Exception {
+        Feed f = feed(lines);
+        GoogleProof.Key k = GoogleProof.parseKey(new String(Files.readAllBytes(keyFile.toPath()), StandardCharsets.UTF_8));
+        GoogleProof.Key ok = GoogleProof.parseKey(new String(Files.readAllBytes(otherKey.toPath()), StandardCharsets.UTF_8));
+        List<String> names = layout(g);
+        String why = refusedDirect(pkg, ok, names, new File(work, "d1"));
+        check("direct: another key refused before anything is read", why != null && why.contains("bad signature"), why);
+        List<String> more = new ArrayList<>(names);
+        more.set(more.size() - 1, "odm_a");
+        why = refusedDirect(pkg, k, more, new File(work, "d2"));
+        check("direct: a partition Google's update lacks stops it (needs a port)", why != null && why.contains("needs a gbOS86 port"), why);
+        // one changed byte in the signed manifest (a copy of the package)
+        File bad = new File(work, "changed.zip");
+        Files.copy(pkg.toPath(), bad.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        long off = GoogleDelta.readPayload(bad).offset;
+        try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(bad, "rw")) { r.seek(off + 24 + 5000); int c = r.read(); r.seek(off + 24 + 5000); r.write(c ^ 1); }
+        why = refusedDirect(bad, k, names, new File(work, "d3"));
+        check("direct: one changed manifest byte refused", why != null && (why.contains("bad signature") || why.contains("manifest")), why);
+        bad.delete();
+
+        File w2 = new File(work, "direct");
+        w2.mkdirs();
+        File out2 = new File(w2, "super.img");
+        boolean[] rt = {false};
+        File runtime = new File(new File(w2, "in"), "ota");
+        long t0 = System.currentTimeMillis();
+        final String[] last = {""};
+        GoogleProof proof = GoogleDelta.buildSuperDirect(pkg, k, names, shellParts(sysupdate, g, rt), new GoogleDelta.Extractor(runtime), w2, out2,
+                (phase, done, total) -> { if (!phase.equals(last[0])) { System.out.println("  " + phase); last[0] = phase; } }, null);
+        long secs = (System.currentTimeMillis() - t0) / 1000;
+        String sha = Util.sha256Hex(out2, null);
+        check("direct: super.img built from Google's signature alone (" + secs + " s, max_timestamp " + proof.maxTimestamp + ")",
+                out2.length() == f.googleSuper.bytes, out2.length() + " bytes");
+        check("direct: same super.img as the feed path (sha256 " + sha.substring(0, 16) + ")", sha.equals(f.googleSuper.sha256), sha);
+        check("direct: work files removed", !new File(w2, "in").exists() && !new File(w2, "out").exists(), null);
+        out2.delete();
+    }
+
     public static void main(String[] a) throws Exception {
         if (a[0].equals("list")) list(new File(a[1]));
+        else if (a[0].equals("direct")) direct(new File(a[1]), new File(a[2]), new File(a[3]), new File(a[4]), new File(a[5]), new File(a[6]), new File(a[7]));
         else e2e(new File(a[1]), new File(a[2]), new File(a[3]), new File(a[4]), new File(a[5]));
         System.out.println(failed == 0 ? "GOOGLE_DELTA_JAVA_PASS" : "GOOGLE_DELTA_JAVA_FAIL");
         System.exit(failed == 0 ? 0 : 1);
