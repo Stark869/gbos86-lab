@@ -109,6 +109,9 @@ if [ -d "$U/apps" ]; then cp -R "$U/apps" "$G/apps"; echo "   bundled apps inclu
 # without it both cameras work, with generic colour.
 if [ -d "$U/camera" ]; then cp -R "$U/camera" "$G/camera"; echo "   camera calibration: included ($(ls "$U/camera" | wc -l | tr -d ' ') files)"
 else echo "   camera calibration: not included (no usb/camera/; generic camera colour)"; fi
+# Latitude 7320 Intel camera HAL (ipu6hal/: intel-ipu6-psys.ko, root.tgz from the IPU6 HAL pack): proprietary, never in git.
+# A staged usb tree (GBOS_USB_SOURCE) with ipu6hal/ gets it on the stick; install.sh copies it when present.
+if [ -d "$U/ipu6hal" ]; then cp -R "$U/ipu6hal" "$G/ipu6hal"; echo "   Intel camera HAL: included (ipu6hal/: $(ls "$U/ipu6hal" | tr '\n' ' '))"; fi
 # Ensure both '+' and non-'+' versions exist on the FAT32 image filesystem
 for _m in "$G/modules/lib/modules/"*-gbos-whl+; do
   if [ -d "$_m" ]; then
