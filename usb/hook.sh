@@ -2449,6 +2449,31 @@ gbos_audio_card() {
   grep '\[' $_as/cards 2>/dev/null | grep -v -i -E 'hdmi|nvidia|HDA ATI|radeon' | head -n 1
 }
 # --- end audio card selection ---
+# --- speaker profile (tested by tools/test_audio_config.sh) ---
+# SPEAKER_PROFILE in gbos.cfg: speaker EQ + 3-band compressor that Google's audio HAL (dras) runs from <card dir>/dsp.ini
+# (ChromeOS CRAS format; profiles in usb/audio/dsp, the Latitude's written by tools/gen_speaker_dsp.py). Windows does the same
+# with Waves/Realtek effects; Google's Dolby needs DSP firmware our topologies lack.
+#   auto (default)  balanced on the Latitude 7320 Detachable; elsewhere whatever is there (Surface: audio-profile.sh's choice)
+#   flat            no dsp.ini          balanced | bass | vocal   that profile, where the laptop has one
+# $1 = SPEAKER_PROFILE, $2 = $G/audio, $3 = the card's config dir, $4 = DMI product name. Prints one line for the log.
+gbos_speaker_dsp() {
+  case "$4" in
+    "Latitude 7320 Detachable") _sp_pre=latitude_7320_; _sp_def=balanced ;;
+    *"Surface Laptop"*"7th Edition"*) _sp_pre=dsp_; _sp_def=keep ;;
+    *) _sp_pre=; _sp_def=keep ;;
+  esac
+  _sp=${1:-auto}; [ "$_sp" = auto ] && _sp=$_sp_def
+  case "$_sp" in
+    keep) [ -f "$3/dsp.ini" ] && echo "speaker profile: dsp.ini kept"; return 0 ;;
+    flat) rm -f "$3/dsp.ini"; echo "speaker profile flat (no dsp.ini)"; return 0 ;;
+    balanced|bass|vocal) ;;
+    *) echo "speaker profile '$_sp' unknown (auto, flat, balanced, bass, vocal): nothing changed"; return 0 ;;
+  esac
+  [ -n "$_sp_pre" ] || { echo "speaker profile $_sp: none for this laptop, nothing changed"; return 0; }
+  [ -f "$2/dsp/$_sp_pre$_sp.ini" ] || { echo "speaker profile $_sp: $2/dsp/$_sp_pre$_sp.ini missing, nothing changed"; return 0; }
+  cp "$2/dsp/$_sp_pre$_sp.ini" "$3/dsp.ini" && chmod 0644 "$3/dsp.ini" && echo "speaker profile $_sp ($_sp_pre$_sp.ini)"
+}
+# --- end speaker profile ---
 A=/new/vendor/etc/audio
 AC=gbos-hda-pch
 if [ -f $G/audio/gbos-hda-pch/audio_config.xml ]; then
@@ -2536,6 +2561,8 @@ if [ -f $G/audio/gbos-hda-pch/audio_config.xml ]; then
           && log "hook: audio audio_config for Dell Latitude 7320 Detachable (RT711/RT714) installed"
       fi
     fi
+    SPMSG=$(gbos_speaker_dsp "${SPEAKER_PROFILE:-auto}" $G/audio /tmp/gbos-audio/$AC "$(cat /sys/class/dmi/id/product_name 2>/dev/null)")
+    [ -n "$SPMSG" ] && log "hook: audio $SPMSG"
     # ASRC lives in /tmp of the initramfs, which switch_root deletes: a bind mount of it is empty in Android (dras: "Failed to read
     # /vendor/etc/audio/gbos-gen/audio_config.xml"), so the files are copied into the tmpfs over /vendor/etc/audio below.
     ASRC=/tmp/gbos-audio/$AC; ADEF=/tmp/gbos-audio/audio_default.xml

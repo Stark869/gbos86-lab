@@ -458,6 +458,57 @@ selcheck "SoundWire card (no HDA codec files) falls back to the name rule" sofso
 mkcards $W/a6 "NVidia|HDA NVidia|-" "PCH|HDA Intel PCH|-"
 selcheck "no codec files at all: name rule" PCH $W/a6
 
+# ---- speaker profiles (dsp.ini) --------------------------------------------------------------------------------------------
+# The rules dras (Google's audio HAL, libdras EQ2/DRCParams::new_from_ini_sequence) applies: eq2 takes stages of 8 values, at
+# most 80; drc exactly 25; sections source -> eq2 -> drc -> sink, device=speaker. A file that breaks them is silently ignored.
+for f in "$ROOT"/usb/audio/dsp/*.ini; do
+  if python3 - "$f" > "$W/ini.out" 2>&1 <<'EOF'
+import sys, re
+secs, cur = {}, None
+for line in open(sys.argv[1]):
+    line = line.split(';')[0].strip()
+    if not line: continue
+    m = re.match(r'\[(.+)\]$', line)
+    if m: cur = m.group(1); secs[cur] = {}; continue
+    k, v = line.split('=', 1); secs[cur][k.strip()] = v.strip()
+labels = [d.get('label') for d in secs.values()]
+assert labels == ['source', 'eq2', 'drc', 'sink'], labels
+for d in secs.values():
+    if d['label'] in ('source', 'sink'): assert d.get('device') == 'speaker', d
+    else:
+        vals = [float(d['input_%d' % i]) for i in range(4, 4 + sum(1 for k in d if re.match(r'input_\d+$', k) and int(k[6:]) >= 4))]
+        if d['label'] == 'eq2':
+            assert len(vals) % 8 == 0 and 0 < len(vals) <= 80, ('eq2 values', len(vals))
+            for j in range(0, len(vals), 4):
+                t, f, q, g = vals[j:j + 4]
+                assert int(t) in (1, 2, 3, 4, 5, 6, 7, 8) and 20 <= f <= 20000 and abs(g) <= 12, (t, f, q, g)
+        else:
+            assert len(vals) == 25, ('drc values', len(vals))
+            assert vals[1] == 0 and 0 < vals[9] < vals[17] < 20000, 'crossovers'
+            for b in range(3):
+                en, thr, knee, ratio, att, rel, post = vals[2 + 8 * b:9 + 8 * b]
+                assert en in (0, 1) and -60 <= thr <= 0 and ratio >= 1 and 0 < att < 1 and 0 < rel < 2 and abs(post) <= 6
+# the wiring between sections: source -> eq -> comp -> sink
+w = lambda s, k: secs[s][k]
+assert w('src', 'output_0') == w('eq', 'input_0') and w('eq', 'output_2') == w('comp', 'input_0') and w('comp', 'output_2') == w('snk', 'input_0')
+EOF
+  then ok "dsp.ini format: ${f##*/}"; else bad "dsp.ini format ${f##*/}: $(tail -n 2 "$W/ini.out")"; fi
+done
+python3 "$ROOT/tools/gen_speaker_dsp.py" > /dev/null && git -C "$ROOT" diff --quiet -- usb/audio/dsp && ok "latitude_7320_*.ini are what gen_speaker_dsp.py writes" \
+  || bad "usb/audio/dsp differs from tools/gen_speaker_dsp.py (run it and commit)"
+sed -n '/^# --- speaker profile/,/^# --- end speaker profile ---/p' "$ROOT/usb/hook.sh" > "$W/sp.sh"; . "$W/sp.sh"
+SPD=$W/spcard; mkdir -p "$SPD"; LAT="Latitude 7320 Detachable"
+r=$(gbos_speaker_dsp auto "$ROOT/usb/audio" "$SPD" "$LAT"); cmp -s "$SPD/dsp.ini" "$ROOT/usb/audio/dsp/latitude_7320_balanced.ini" && [ "$r" = "speaker profile balanced (latitude_7320_balanced.ini)" ] \
+  && ok "speaker profile auto on the 7320: balanced" || bad "7320 auto: $r"
+gbos_speaker_dsp bass "$ROOT/usb/audio" "$SPD" "$LAT" >/dev/null; cmp -s "$SPD/dsp.ini" "$ROOT/usb/audio/dsp/latitude_7320_bass.ini" && ok "speaker profile bass on the 7320" || bad "7320 bass"
+r=$(gbos_speaker_dsp flat "$ROOT/usb/audio" "$SPD" "$LAT"); [ ! -e "$SPD/dsp.ini" ] && [ "$r" = "speaker profile flat (no dsp.ini)" ] && ok "speaker profile flat: no dsp.ini" || bad "flat: $r"
+r=$(gbos_speaker_dsp auto "$ROOT/usb/audio" "$SPD" "HP EliteBook 840"); [ ! -e "$SPD/dsp.ini" ] && [ -z "$r" ] && ok "other laptops, auto: nothing, nothing logged" || bad "other auto: $r"
+echo keep > "$SPD/dsp.ini"; r=$(gbos_speaker_dsp auto "$ROOT/usb/audio" "$SPD" "Surface Laptop, 7th Edition"); [ "$(cat "$SPD/dsp.ini")" = keep ] && ok "Surface, auto: its own dsp.ini kept" || bad "surface keep: $r"
+gbos_speaker_dsp vocal "$ROOT/usb/audio" "$SPD" "Surface Laptop, 7th Edition" >/dev/null; cmp -s "$SPD/dsp.ini" "$ROOT/usb/audio/dsp/dsp_vocal.ini" && ok "Surface, vocal: its dsp_vocal.ini" || bad "surface vocal"
+rm -f "$SPD/dsp.ini"; r=$(gbos_speaker_dsp loud "$ROOT/usb/audio" "$SPD" "$LAT"); [ ! -e "$SPD/dsp.ini" ] && case "$r" in *unknown*) true ;; *) false ;; esac && ok "unknown profile: nothing changed, logged" || bad "unknown: $r"
+r=$(gbos_speaker_dsp balanced "$ROOT/usb/audio" "$SPD" "HP EliteBook 840"); [ ! -e "$SPD/dsp.ini" ] && case "$r" in *"none for this laptop"*) true ;; *) false ;; esac && ok "a profile on a laptop without profiles: nothing" || bad "no profiles: $r"
+grep -q 'SPMSG=$(gbos_speaker_dsp "${SPEAKER_PROFILE:-auto}" $G/audio /tmp/gbos-audio/$AC ' "$ROOT/usb/hook.sh" && ok "hook.sh: speaker profile into the generated card dir" || bad "hook.sh: speaker profile call"
+
 echo "$n checks, $fail failed"
 [ $fail = 0 ] && echo AUDIO_CONFIG_TEST_PASS
 exit $fail
