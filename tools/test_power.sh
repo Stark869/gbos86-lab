@@ -102,6 +102,61 @@ grep -q '^gbos-cpu: balanced: 3 cpufreq policies: intel_pstate powersave/balance
 rm -rf "$T/cpufreq"; mkdir -p "$T/cpufreq"; gbos_cpu_power balanced
 grep -q '^gbos-cpu: balanced: 0 cpufreq policies' "$KMSG" && ok "no cpufreq at all: nothing written, logged" || bad "no cpufreq: '$(cat "$KMSG")'"
 
+# ---------------------------------------------------------------- power mode (platform profile)
+block "$U/optimize.sh" "power mode" "end power mode"
+PROPS=$T/props; : > "$PROPS"
+getprop() { sed -n "s/^$1=//p" "$PROPS" | tail -n 1; }
+setprop() { echo "$1=$2" >> "$PROPS"; }
+KMSG=$T/pmk; export KMSG
+pp_tree() { # dell choices
+  rm -rf "$T/pp"; mkdir -p "$T/pp/class/platform-profile/platform-profile-0" "$T/pp/class/platform-profile/platform-profile-1" "$T/pp/firmware/acpi" "$T/ppcpu/policy0" "$T/ppcpu/policy1"
+  d=$T/pp/class/platform-profile/platform-profile-0; echo "SoC Power Slider" > "$d/name"; echo "low-power balanced performance" > "$d/choices"; echo balanced > "$d/profile"
+  d=$T/pp/class/platform-profile/platform-profile-1; echo dell-pc > "$d/name"; echo "${1:-balanced cool quiet performance}" > "$d/choices"; echo "${2:-balanced}" > "$d/profile"
+  for c in 0 1; do echo balance_performance > "$T/ppcpu/policy$c/energy_performance_preference"; done
+  : > "$PROPS"; : > "$KMSG"
+}
+DP=$T/pp/class/platform-profile/platform-profile-1
+PPSYS=$T/pp; CPUFREQ=$T/ppcpu
+prof() { cat "$DP/profile"; }
+epp() { cat "$T/ppcpu/policy1/energy_performance_preference"; }
+pp_tree
+gbos_power_mode quiet; [ "$(prof)" = quiet ] && [ "$(epp)" = balance_power ] && [ "$(cat "$T/pp/class/platform-profile/platform-profile-0/profile")" = balanced ] \
+  && ok "power mode quiet: dell-pc set (not the SoC slider), EPP balance_power" || bad "power mode quiet ($(prof), $(epp))"
+grep -q '^gbos-power: quiet: dell-pc balanced -> quiet, EPP balance_power (choices: balanced cool quiet performance)$' "$KMSG" && ok "power mode: one kernel log line" || bad "power mode log: $(cat "$KMSG")"
+gbos_power_mode performance; [ "$(prof)" = performance ] && [ "$(epp)" = performance ] && ok "power mode performance" || bad "power mode performance"
+gbos_power_mode balanced; [ "$(prof)" = balanced ] && [ "$(epp)" = balance_performance ] && ok "power mode balanced" || bad "power mode balanced"
+pp_tree "balanced low-power performance"; gbos_power_mode cool; [ "$(prof)" = low-power ] && ok "power mode cool falls back to low-power" || bad "cool fallback ($(prof))"
+pp_tree "balanced performance"; gbos_power_mode quiet; [ "$(prof)" = balanced ] && ok "power mode quiet without quiet/cool: balanced" || bad "quiet fallback ($(prof))"
+pp_tree "low-power performance" performance; gbos_power_mode balanced; [ "$(prof)" = performance ] && grep -q "none of 'balanced' in 'low-power performance', performance kept" "$KMSG" \
+  && ok "a mode the laptop lacks entirely: profile kept, logged" || bad "missing mode: $(cat "$KMSG")"
+pp_tree; echo performance > "$DP/profile"; echo 'ro.gbos.cpu_performance=1' > "$PROPS"; gbos_power_mode quiet; [ "$(epp)" = balance_performance ] && [ "$(prof)" = quiet ] \
+  && ok "CPU_PERFORMANCE=1: EPP left alone" || bad "CPU_PERFORMANCE EPP ($(epp))"
+pp_tree; gbos_power_mode off; [ "$(prof)" = balanced ] && [ ! -s "$KMSG" ] && ok "power mode off: nothing" || bad "power mode off"
+# auto: Battery Saver only
+pp_tree "balanced cool quiet performance" performance
+SLIDER="balanced 1 4" gbos_power_mode auto; [ "$(prof)" = performance ] && [ "$(epp)" = balance_performance ] && [ ! -s "$KMSG" ] && ok "auto, default slider: the laptop's profile and EPP stay, nothing logged" || bad "auto default"
+SLIDER=performance gbos_power_mode auto; [ "$(prof)" = performance ] && [ ! -s "$KMSG" ] && ok "auto, launch boost: ignored, nothing logged" || bad "auto boost"
+SLIDER="balanced 4 2" gbos_power_mode auto; [ "$(prof)" = quiet ] && [ "$(epp)" = balance_power ] && [ "$(getprop persist.sys.gbos.pp_normal)" = performance ] \
+  && ok "auto, Battery Saver (balanced 4 2): quiet, the previous profile saved" || bad "auto saver ($(prof))"
+: > "$KMSG"; SLIDER="balanced 4 2" gbos_power_mode auto; [ ! -s "$KMSG" ] && ok "auto, Battery Saver again: already done, nothing logged" || bad "auto saver repeat"
+SLIDER=performance gbos_power_mode auto; [ "$(prof)" = quiet ] && ok "auto, boost during Battery Saver: stays quiet" || bad "auto boost in saver"
+SLIDER="balanced 1 4" gbos_power_mode auto; [ "$(prof)" = performance ] && [ "$(epp)" = performance ] && [ "$(getprop persist.sys.gbos.pp_low)" = 0 ] \
+  && ok "auto, Battery Saver off: back to the saved profile" || bad "auto restore ($(prof))"
+# shut down during Battery Saver: the firmware keeps quiet; the next boot (default slider) restores
+SLIDER="low-power" gbos_power_mode auto; [ "$(prof)" = quiet ] || bad "auto low-power"
+sed -i '/^vendor/d' "$PROPS"   # a restart: persist.* stay, the profile stays quiet in the firmware
+SLIDER="balanced 1 4" gbos_power_mode auto; [ "$(prof)" = performance ] && ok "auto after a shutdown in Battery Saver: profile restored at the next boot" || bad "auto after restart ($(prof))"
+# a user change while not in Battery Saver is respected next time
+echo cool > "$DP/profile"; SLIDER="balanced 4 2" gbos_power_mode auto; SLIDER="balanced 1 4" gbos_power_mode auto
+[ "$(prof)" = cool ] && ok "auto: a profile changed outside Battery Saver is the one restored" || bad "auto user change ($(prof))"
+# legacy file only, and no profile at all
+rm -rf "$T/pp/class"; echo "quiet balanced performance" > "$T/pp/firmware/acpi/platform_profile_choices"; echo balanced > "$T/pp/firmware/acpi/platform_profile"
+gbos_power_mode quiet; [ "$(cat "$T/pp/firmware/acpi/platform_profile")" = quiet ] && ok "legacy /sys/firmware/acpi/platform_profile" || bad "legacy platform_profile"
+rm -rf "$T/pp/firmware"; : > "$KMSG"; gbos_power_mode quiet; grep -q 'no platform profile on this laptop' "$KMSG" && ok "no platform profile: logged, nothing else" || bad "no platform profile"
+unset -f getprop setprop; unset PPSYS CPUFREQ KMSG
+grep -q '^service gbos_powermode /system/bin/sh /postinstall/gbos/optimize.sh mode$' "$U/hook.sh" && grep -q '^on property:vendor.powerhal.socslider=\*$' "$U/hook.sh" \
+  && grep -q '^on property:vendor.powertool.init=1$' "$U/hook.sh" && grep -q 'echo "ro.gbos.power_mode=' "$U/hook.sh" && ok "gbos.rc: gbos_powermode after powertool and on each slider move" || bad "power mode wiring"
+
 # ---------------------------------------------------------------- thermal HAL config
 block "$U/hook.sh" "thermal HAL config" "end thermal HAL config"
 mktz() { rm -rf "$T/thermal"; i=0; for t in "$@"; do mkdir -p "$T/thermal/thermal_zone$i"; echo "$t" > "$T/thermal/thermal_zone$i/type"; i=$((i+1)); done; THERMAL=$T/thermal; }

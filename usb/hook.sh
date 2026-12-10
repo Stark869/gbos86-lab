@@ -1588,6 +1588,21 @@ service gbos_skip_setup /system/bin/sh -c "sleep 1; settings put --user 0 secure
     oneshot
 
 # GBOS System, Gaming and RAM Optimization Service
+# Laptop power/fan mode (optimize.sh mode, gbos_power_mode): POWER_MODE in gbos.cfg. After powertool's boot-time default, and each time
+# Google's power HAL moves its SoC slider (Battery Saver on/off, boosts): the script reads the slider itself.
+service gbos_powermode /system/bin/sh /postinstall/gbos/optimize.sh mode
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
+on property:vendor.powertool.init=1
+    start gbos_powermode
+
+on property:vendor.powerhal.socslider=*
+    start gbos_powermode
+
 service gbos_optimize /system/bin/sh /postinstall/gbos/optimize.sh
     user root
     group root
@@ -1676,7 +1691,7 @@ service gbos_wmsize /system/bin/wm size $WMSIZE
 # CPU power and temperature, 90 s after boot: cpufreq driver/governor/EPP per policy (gbos_cpu_power in optimize.sh, then Google's
 # powertool), the thermal zones and their temperatures (millidegrees C), the gbos-cpu kernel log lines, the thermal/power properties
 # and what Android's thermal HAL reports. No shell variables here: init reads $ in an .rc line as a property.
-service gbos_powerdiag /system/bin/sh -c "sleep 90; ( grep . /sys/devices/system/cpu/intel_pstate/status /sys/devices/system/cpu/intel_pstate/no_turbo /sys/devices/system/cpu/cpufreq/policy*/scaling_driver /sys/devices/system/cpu/cpufreq/policy*/scaling_governor /sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference /sys/devices/system/cpu/cpufreq/policy*/scaling_cur_freq /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp; dmesg | grep -E 'gbos-cpu|x86_pkg_temp'; getprop | grep -E 'thermal|powertool|powerhal|gbos'; dumpsys thermalservice ) > /postinstall/gbos/logs/boot-$N/power.txt 2>&1"
+service gbos_powerdiag /system/bin/sh -c "sleep 90; ( grep . /sys/devices/system/cpu/intel_pstate/status /sys/devices/system/cpu/intel_pstate/no_turbo /sys/devices/system/cpu/cpufreq/policy*/scaling_driver /sys/devices/system/cpu/cpufreq/policy*/scaling_governor /sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference /sys/devices/system/cpu/cpufreq/policy*/scaling_cur_freq /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp /sys/class/platform-profile/*/name /sys/class/platform-profile/*/choices /sys/class/platform-profile/*/profile /sys/firmware/acpi/platform_profile*; dmesg | grep -E 'gbos-cpu|gbos-power|x86_pkg_temp'; getprop | grep -E 'thermal|powertool|powerhal|gbos'; dumpsys thermalservice ) > /postinstall/gbos/logs/boot-$N/power.txt 2>&1"
     user root
     group root
     seclabel u:r:shell:s0
@@ -1950,6 +1965,7 @@ gbos_night_light_drop
   if [ "${CPUPERF:-0}" = 1 ]; then echo "ro.gbos.cpu_performance=1"; fi
   # Read by optimize.sh (gbos_touchpad_defaults): TOUCHPAD_DEFAULTS=0 keeps Google's touchpad defaults.
   [ "${TOUCHPAD_DEFAULTS:-1}" = 0 ] && echo "ro.gbos.touchpad_defaults=0"
+  case "${POWER_MODE:-auto}" in auto|off|quiet|cool|balanced|performance) echo "ro.gbos.power_mode=${POWER_MODE:-auto}" ;; *) echo "ro.gbos.power_mode=auto" ;; esac
   if [ "$GPU_SW" = 1 ]; then
     echo "ro.surface_flinger.supports_background_blur=0"
     # Read by optimize.sh: animations and window blur are only switched off while the CPU composites (hardware GPUs keep Google's defaults).
