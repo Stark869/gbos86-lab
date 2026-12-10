@@ -1,0 +1,120 @@
+# Study: installing a new Google build straight from Google (no lab update)
+
+2026-12-10, lab branch. Question from the owner: when Google releases a new Googlebook OS build (the Updater's alert, lab 74),
+can the laptop install it by itself, without us porting it and publishing a lab update?
+
+**Short answer: yes, for most builds, in two phases.** Our last four ports were almost only new hashes, and the laptop has
+everything it needs to trust Google's update without our signature. What it cannot do is the rare real port (a patch that no
+longer fits, a new Trusty service, a new CPU instruction). For those it must stop and wait for us, as it does today.
+
+## 1. What a port changed, build by build
+
+| Port | Patched binaries (`usb/patched/*`, `libkm_compat.so`) | `patched/MANIFEST` | Other |
+|---|---|---|---|
+| 16658739 → 16693588 (R4 → R5) | unchanged | build line only | – |
+| 16693588 → 16833189 | unchanged | build line only | – |
+| 16833189 → 17068098 | unchanged | build line + 2 libcrypto *original* hashes (our BoringSSL replaces it whole, same file) | `GBOS_VKINTEL_SHA` pin in hook.sh (software rendering only); fstab watch hash (`errors=panic` dropped, a WARN) |
+
+The patched files themselves never changed. Every port was: check that the patches still fit, then write down the new
+hashes. A machine can do that. Two of three ports were nothing but the build line.
+
+## 2. Why the laptop cannot do it today
+
+1. **Trust.** Boot (`sysupdate.sh`) installs only a set signed with our key. The set's `system.manifest` names `super.img`'s
+   sha256 and the Google build, and `patched/MANIFEST` must name the same build (`SU_PAIRED`). A `super.img` the laptop builds
+   for a build we never signed is refused.
+2. **Target hashes.** The app's Google-delta path (`GoogleDelta`) takes each partition's expected sha256 from our signed feed
+   (`google_part` lines). For an unpublished build there is no feed entry.
+3. **Patches are hash-pinned.** `hook.sh`/`early_patch.sh`/`apex_patch.sh` bind a patch only over the exact original in
+   `patched/MANIFEST`. With a new original, the patch is skipped (`NOT patched`). Without the libkm_compat patch, KeyMint waits
+   on Trusty and boot hangs.
+
+## 3. What the laptop already has
+
+* **Google's update and how to apply it:** the check-in offer (lab 74), the delta download (ota-hosts lift), and
+  `ota_extractor` in `gbos/installer/ota`. Lab 71 built 17068098 this way on the laptop, byte for byte.
+* **Google's signing certificate:** `system/etc/security/otacerts.zip` is in the running system image, and that image came
+  from a set we signed. Google signs each OTA payload's metadata, which lists every partition's new size and sha256.
+  Verifying that signature against otacerts gives a trust chain: our signed set → Google's cert → Google-signed
+  partition hashes → the new `super.img`. No new key is needed.
+* **RSA in shell:** `su_verify_sig` already checks RSA with `bc` at boot. Google's payload signature is the same maths
+  (RSA-SHA256, 2048 or 4096 bit).
+* **A `super.img` layout in Java** (`SuperImage`, the Java `make_super.py`), deterministic. A laptop that builds the new
+  `super.img` itself gets the same bytes our later official update would ship, so it converges back to the published channel.
+* **Rollback for early failures:** a tried set that never reaches `boot-ok` is rolled back. **Not for data:** after Android
+  has run a new Google build, rollback is held because `/data` may have been upgraded (`docs/system-update.md`, limits).
+  But Google's own fstab already asks for `checkpoint=block` on `/data`, and our kernel has `CONFIG_DM_BOW=y`, so Android's
+  userdata checkpoint (commit at `boot-ok`, else undo) is within reach.
+
+## 4. Design: "Install Google build N" on the laptop
+
+**Phase 1: builds where only hashes change** (R4→R5 and R5→16833189 would have gone through).
+
+1. **App:** the Googlebook OS card gets "Install build N from Google" when the alert found a delta from the running build.
+   It downloads the delta and reads its payload metadata and signature.
+2. **Root service, new `google-direct` action.** Everything is checked by root, not the app (the app is an untrusted uid):
+   * the payload metadata's signature against `otacerts.zip` of the *running* system;
+   * `pre-build` = the running fingerprint; same Android release and branch (`CL3B.260622.*`), newer build id;
+   * applies the delta (`ota_extractor`, as today) and checks each partition against the **signed payload's** sha256
+     instead of our feed's;
+   * makes `super.img` + `super.layout` (`SuperImage`).
+3. **Port check on the laptop** (a small `port_build`): root mounts the new partitions read-only and checks:
+   * every `patched/MANIFEST` original. Same hash: keep. Changed: **stop** in phase 1;
+   * the anchors hook.sh depends on (the VINTF fragments it hides, the Trusty services, gbos.rc's SELinux domains) are
+     still where they were;
+   * the watched files (audio configs, fstab) are unchanged;
+   * GPU pins, only when this laptop uses software rendering (the 7320 does not, so 17068098's pin would not block it).
+
+   Any **stop** keeps the current system and says "build N needs a gbOS86 port", which is the alert we have now.
+4. **Stage a local set:** the committed signed set, plus the new `super.img`, `super.layout`, and a rewritten
+   `patched/MANIFEST` (build line and hashes) and `system_ext_manifest.xml` (Google's new one minus the three Trusty
+   `<hal>` blocks, as `port_build.py` does). It also carries the "Google proof": the payload metadata and signature.
+5. **Boot (`sysupdate.sh`) accepts a set of a new kind, `local-google`,** only if:
+   * every non-Google file is byte-identical to the committed signed set;
+   * the Google proof verifies against otacerts (bc RSA);
+   * each partition in `super.img` has the signed payload's sha256.
+
+   It is then tried, committed and rolled back like any set. The app's audit shows "Google build N, installed directly
+   from Google" (a new `published` state, not "modified").
+6. **Data safety:** before the restart, start Android's userdata checkpoint (`vdc checkpoint startCheckpoint 1`). The
+   existing `boot-ok` service commits it (`vdc checkpoint commitChanges`). A failed try then rolls back both the system and
+   `/data`, which removes the "held, needs the stick" case.
+
+**Phase 2: re-make patches on the laptop** (17068098 would have gone through).
+
+* libcrypto: our BoringSSL replaces every copy whole. Port `compare_exports.py`'s check (every Google export present, same
+  type and size, same NEEDED and SONAME) to Java. If it passes, record the new original hash. 17068098 needed exactly this.
+* libkm_compat: `patch_km_compat.py` is one instruction found from an exported symbol. Port it to Java.
+* libz: `patch_libz_adler.py` is a byte-pattern patch. Port it to Java, or skip the patch (the kernel's ISA emulator handles
+  the instruction; the patch only avoids its cost).
+
+**Phase 3, still ours:** new Trusty/GSC services, SELinux changes, new CPU instructions (`isa_scan` is too heavy for the
+laptop), a new Android release or branch. The laptop stops in step 3 and the alert stays.
+
+## 5. Risks and limits
+
+* **No QEMU boot test before install.** For 17068098, `qemu_boot_test.py` caught a zygote crash loop on the
+  software-rendering path. Phase 1 mitigates this by stopping on any changed anchor the laptop uses. The rest is covered
+  by try + rollback, and only safely with the `/data` checkpoint.
+* **No ISA scan.** A build that uses a new instruction family would crash (SIGILL) and roll back.
+* **Checkpoint not proven here:** `/metadata`, vold's checkpoint, and our stage0 handling of `dm-bow` all need a hardware
+  test first.
+* **Size:** the delta needs about 4 GB free on `/data` and about 3.8 GB on GBOSSYS, as the Google-delta path needs today.
+
+## 6. Alternative: automate our side instead
+
+Leave the laptop as it is, and let the PC run the port unattended when the alert fires:
+`check_new_build.sh` → `ota_apply.py` → `port_build.sh --isa` → `qemu_boot_test.py`. If that gives 0 FAIL, 0 WARN and a
+hash-only diff, it commits and publishes a lab update with the lab key. This reuses every check we have (ISA scan, QEMU
+boot) and needs very little new code. But it still makes a lab update, and the PC (or CI holding 4 GB of Google
+partitions and the lab key) must be on.
+
+## 7. Recommendation
+
+1. **Phase 1 first, in the lab:** about 1-2 weeks of work. In order: Google payload signature check (Java + bc), feed-less
+   `GoogleDelta`, the on-laptop port check, the `local-google` set in `sysupdate.sh`, then the userdata checkpoint.
+   Test with `tools/test_system_update.sh` cases plus a hardware run. The first chance to try it for real is the next
+   Google build after 17068098.
+2. **The `/data` checkpoint has value on its own** (it also fixes rollback for our normal Google-build updates). Prove it
+   on the laptop first, as a separate lab update.
+3. **Phase 2** after phase 1 has installed one real build.
