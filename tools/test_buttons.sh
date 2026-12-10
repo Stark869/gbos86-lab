@@ -103,6 +103,52 @@ GBOS_GETEVENT=fake_getevent gbos_keylog "$T/keys2.txt" 2
 [ "$(sed -n '/^== events/,$p' "$T/keys2.txt" | grep -c 'dev/input')" = 2 ] && grep -q 'stopped after 2 lines' "$T/keys2.txt" &&
   ok "stops at the line limit" || bad "line limit not kept"
 
+# ---------------------------------------------------------------- gbos_penlog
+gbos_penlog "$T/pen0.txt"
+grep -q 'no pen device' "$T/pen0.txt" && [ "$(wc -l < "$T/pen0.txt")" = 1 ] && ok "pen.txt: no pen device, one line" || bad "pen.txt without a pen"
+for i in 5 6; do mkdir -p "$T/sys/class/input/event$i/device"; done
+echo 'Wacom HID 49A5 Pen' > "$T/sys/class/input/event5/device/name"; echo 'Wacom HID 49A5 Finger' > "$T/sys/class/input/event6/device/name"
+cat > "$T/pevents" <<'EOF'
+[  100.000000] /dev/input/event5: EV_KEY       BTN_TOOL_PEN         DOWN
+[  100.000001] /dev/input/event5: EV_ABS       ABS_X                00000100
+[  100.000002] /dev/input/event5: EV_ABS       ABS_Y                00000200
+[  100.500000] /dev/input/event5: EV_KEY       BTN_TOOL_PEN         UP
+[  101.000000] /dev/input/event5: EV_KEY       BTN_TOOL_PEN         DOWN
+[  101.010000] /dev/input/event6: EV_ABS       ABS_MT_TRACKING_ID   00000007
+[  101.100000] /dev/input/event5: EV_KEY       BTN_TOUCH            DOWN
+[  101.100001] /dev/input/event5: EV_ABS       ABS_PRESSURE         00000400
+[  101.100002] /dev/input/event5: EV_ABS       ABS_TILT_X           ffffffec
+[  101.100003] /dev/input/event5: EV_ABS       ABS_TILT_Y           0000000f
+[  101.100004] /dev/input/event5: EV_SYN       SYN_REPORT           00000000
+[  101.200000] /dev/input/event5: EV_ABS       ABS_PRESSURE         00000fff
+[  101.200001] /dev/input/event5: EV_ABS       ABS_TILT_X           00000005
+[  101.300000] /dev/input/event5: EV_KEY       BTN_TOUCH            UP
+[  101.400000] /dev/input/event5: EV_KEY       BTN_STYLUS           DOWN
+[  101.500000] /dev/input/event5: EV_KEY       BTN_TOUCH            DOWN
+[  101.600000] /dev/input/event5: EV_KEY       BTN_TOUCH            UP
+[  102.000000] /dev/input/event5: EV_KEY       BTN_TOOL_PEN         UP
+[  103.000000] /dev/input/event5: EV_KEY       BTN_TOOL_RUBBER      DOWN
+[  103.100000] /dev/input/event5: EV_KEY       BTN_TOUCH            DOWN
+[  103.200000] /dev/input/event5: EV_ABS       ABS_PRESSURE         00000010
+[  103.900000] /dev/input/event5: EV_KEY       BTN_TOOL_RUBBER      UP
+[  104.000000] /dev/input/event5: EV_ABS       ABS_PRESSURE         00000999
+EOF
+fake_pen_getevent() { if [ "$1" = -lp ]; then echo "add device 1: $2"; echo '    ABS_PRESSURE : value 0, min 0, max 4095'; else cat "$T/pevents"; fi; }
+GBOS_GETEVENT=fake_pen_getevent gbos_penlog "$T/pen.txt"
+ph() { grep -q -- "$1" "$T/pen.txt" && ok "pen.txt: $2" || bad "pen.txt: $2 (missing '$1')"; }
+ph 'pen devices: /dev/input/event5$' "only the pen device, not the finger one"
+ph 'ABS_PRESSURE : value 0, min 0, max 4095' "the pen's axis ranges"
+ph '^\[100.000000\] /dev/input/event5 pen hover taps=0 0.50s pressure=- tilt=-/- x=256..256 y=512..512 buttons=-$' "hover stroke"
+ph '^\[101.000000\] /dev/input/event5 pen touch taps=2 1.00s pressure=4095 tilt=-20..5/15..15 x=- y=- buttons=stylus$' "touch stroke: taps, top pressure, signed tilt, side button"
+ph '^\[103.000000\] /dev/input/event5 eraser touch taps=1 0.90s pressure=16 ' "eraser stroke"
+[ "$(sed -n '/^== strokes/,$p' "$T/pen.txt" | grep -c '/dev/input/event')" = 3 ] && ok "pen.txt: 3 strokes, nothing outside them" || bad "pen.txt: stroke count"
+GBOS_GETEVENT=fake_pen_getevent gbos_penlog "$T/pen2.txt" 1
+grep -q 'stopped after 1 strokes' "$T/pen2.txt" && [ "$(sed -n '/^== strokes/,$p' "$T/pen2.txt" | grep -c '/dev/input/event')" = 1 ] && ok "pen.txt: stroke limit" || bad "pen.txt: stroke limit"
+BB=/home/david/gbos-x86/kernel/out/busybox
+if [ -x "$BB" ]; then mkdir -p "$T/bbin"; ln -sf "$BB" "$T/bbin/awk"; PATH="$T/bbin:$PATH" GBOS_GETEVENT=fake_pen_getevent "$BB" sh -c ". '$U/hwdetect.sh'; GBOS_SYSFS_ROOT='$T/sys'; fake_pen_getevent() { if [ \"\$1\" = -lp ]; then echo x; else cat '$T/pevents'; fi; }; GBOS_GETEVENT=fake_pen_getevent; gbos_penlog '$T/pen3.txt'" 2>/dev/null
+  sed -n '/^== strokes/,$p' "$T/pen3.txt" > "$T/p3"; sed -n '/^== strokes/,$p' "$T/pen.txt" > "$T/p1"
+  cmp -s "$T/p1" "$T/p3" && ok "pen.txt: busybox sh/awk give the same strokes" || bad "pen.txt: busybox differs: $(diff "$T/p1" "$T/p3" | head -4 | tr '\n' ' ')"; fi
+
 # ---------------------------------------------------------------- gbos_power_button_cmd
 sed -n '/^# --- power button ---/,/^# --- end power button ---/p' "$U/hook.sh" > "$T/pb.sh"
 [ -s "$T/pb.sh" ] || { echo "FAIL: marker block 'power button' not found in hook.sh"; exit 1; }
@@ -122,6 +168,8 @@ grep -q '^service gbos_keylog /system/bin/sh -c ". /postinstall/gbos/hwdetect.sh
   ok "gbos.rc: gbos_keylog service" || bad "gbos.rc: no gbos_keylog service"
 grep -q '^service gbos_powerbtn /system/bin/sh -c "sleep 5; $GBOS_POWERBTN_CMD"$' "$U/hook.sh" &&
   ok "gbos.rc: gbos_powerbtn service" || bad "gbos.rc: no gbos_powerbtn service"
+grep -q '^service gbos_penlog /system/bin/sh -c ". /postinstall/gbos/hwdetect.sh; gbos_penlog /postinstall/gbos/logs/boot-$N/pen.txt"$' "$U/hook.sh" &&
+  grep -q '^\$GBOS_PENLOG_START$' "$U/hook.sh" && ok "gbos.rc: gbos_penlog service, started" || bad "gbos.rc: no gbos_penlog"
 grep -q '^\$GBOS_KEYLOG_START$' "$U/hook.sh" && grep -q '^\$GBOS_POWERBTN_START$' "$U/hook.sh" &&
   ok "gbos.rc: both started at boot_completed" || bad "gbos.rc: start lines missing"
 grep -q '^#@option POWER_BUTTON$' "$U/gbos.cfg" && ok "gbos.cfg: POWER_BUTTON option" || bad "gbos.cfg: no POWER_BUTTON option"

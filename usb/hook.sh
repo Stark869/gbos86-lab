@@ -1334,6 +1334,11 @@ fi
   if [ "${KEY_LOG:-1}" != 0 ] && [ -f "$G/hwdetect.sh" ]; then
     GBOS_KEYLOG_START="    start gbos_keylog"
   fi
+  # Pen log (gbos_penlog in hwdetect.sh, logs/boot-N/pen.txt): one line per pen stroke, only where a pen device exists. PEN_LOG=0 = off.
+  GBOS_PENLOG_START=
+  if [ "${PEN_LOG:-1}" != 0 ] && [ -f "$G/hwdetect.sh" ]; then
+    GBOS_PENLOG_START="    start gbos_penlog"
+  fi
   GBOS_POWERBTN_CMD=$(gbos_power_button_cmd "${POWER_BUTTON:-auto}")
   GBOS_POWERBTN_START=
   if [ -n "$GBOS_POWERBTN_CMD" ]; then
@@ -1555,6 +1560,7 @@ $SKIPSETUP_START
     start gbos_sensordiag
 $GBOS_SLEEPDIAG_START
 $GBOS_KEYLOG_START
+$GBOS_PENLOG_START
 $GBOS_POWERBTN_START
 $GBOS_TABLET_MODE_START
 $GBOS_SYSUPDATE_START
@@ -1729,6 +1735,14 @@ service gbos_talkback /system/bin/sh -c "[ '$ACCESSIBILITY' = talkback ] || exit
 # Button key log, logs/boot-N/keys.txt (gbos_keylog in hwdetect.sh): events of the button devices and the power/volume/mute keys
 # of any device, never other keys. Stops after 600 lines.
 service gbos_keylog /system/bin/sh -c ". /postinstall/gbos/hwdetect.sh; gbos_keylog /postinstall/gbos/logs/boot-$N/keys.txt"
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
+# Pen log, logs/boot-N/pen.txt (gbos_penlog in hwdetect.sh): the pen's axis ranges, then one summary line per stroke.
+service gbos_penlog /system/bin/sh -c ". /postinstall/gbos/hwdetect.sh; gbos_penlog /postinstall/gbos/logs/boot-$N/pen.txt"
     user root
     group root
     seclabel u:r:shell:s0

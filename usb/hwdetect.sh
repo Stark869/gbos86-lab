@@ -182,6 +182,48 @@ gbos_keylog() {
     }' >> "$_kl_out"
 }
 
+# Pen log, logs/boot-N/pen.txt (gbos_penlog): the pen devices' axis ranges, then one line per stroke (pen or eraser near
+# the screen until it leaves): hover or touch, taps, time, highest pressure, tilt and position ranges, side buttons.
+# No pen device: one line and nothing else. Stops after $2 strokes (300).
+gbos_penlog() {
+  _pl_out=$1; _pl_max=${2:-300}; _pl_nodes=
+  for _pl_e in ${GBOS_SYSFS_ROOT:-/sys}/class/input/event*; do
+    case "$(cat "$_pl_e/device/name" 2>/dev/null)" in *" Pen"|*[Ss]tylus*) _pl_nodes="$_pl_nodes /dev/input/${_pl_e##*/}" ;; esac
+  done
+  if [ -z "$_pl_nodes" ]; then echo "pen log $(date '+%F %T %z' 2>/dev/null): no pen device" > "$_pl_out"; return 0; fi
+  {
+    echo "pen log $(date '+%F %T %z' 2>/dev/null); pen devices:$_pl_nodes"
+    for _pl_d in $_pl_nodes; do echo "== $_pl_d $(cat "${GBOS_SYSFS_ROOT:-/sys}/class/input/${_pl_d##*/}/device/name" 2>/dev/null)"; ${GBOS_GETEVENT:-getevent} -lp "$_pl_d" 2>&1; done
+    echo "== strokes (time device tool kind taps seconds pressure tilt position buttons)"
+  } > "$_pl_out"
+  _pl_awk=awk; [ -x /postinstall/busybox ] && _pl_awk="/postinstall/busybox awk"
+  ${GBOS_GETEVENT:-getevent} -lt 2>/dev/null | $_pl_awk -v max="$_pl_max" -v nodes="$_pl_nodes " '
+    function hex(h,   v, i, c) { v = 0; h = tolower(h); for (i = 1; i <= length(h); i++) { c = index("0123456789abcdef", substr(h, i, 1)); if (!c) return v; v = v * 16 + c - 1 }
+      return (length(h) == 8 && v >= 2147483648) ? v - 4294967296 : v }
+    function rng(k, v) { if (!((d, k "lo") in st) || v < st[d, k "lo"]) st[d, k "lo"] = v; if (!((d, k "hi") in st) || v > st[d, k "hi"]) st[d, k "hi"] = v }
+    function r(k) { return ((d, k "lo") in st) ? st[d, k "lo"] ".." st[d, k "hi"] : "-" }
+    function done(   b) { b = st[d, "b"]; sub(/^,/, "", b)
+      printf "%s %s %s %s taps=%d %.2fs pressure=%s tilt=%s/%s x=%s y=%s buttons=%s\n", st[d, "t0"], d, st[d, "tool"], st[d, "taps"] ? "touch" : "hover",
+        st[d, "taps"], st[d, "t"] - st[d, "t0s"], ((d, "p") in st) ? st[d, "p"] : "-", r("tx"), r("ty"), r("x"), r("y"), b == "" ? "-" : b
+      fflush(); for (k in st) { split(k, kk, SUBSEP); if (kk[1] == d) delete st[k] }; on[d] = 0
+      if (++n >= max) { print "(stopped after " max " strokes)"; exit } }
+    {
+      if (!match($0, /\/dev\/input\/event[0-9]+:/)) next
+      d = substr($0, RSTART, RLENGTH - 1); if (!index(nodes, " " d " ")) next
+      ts = $0; sub(/^\[ */, "", ts); sub(/\].*/, "", ts); ty = $(NF - 1); v = $NF
+      if (on[d]) st[d, "t"] = ts
+      if ((ty == "BTN_TOOL_PEN" || ty == "BTN_TOOL_RUBBER") && v == "DOWN") { if (on[d]) done(); on[d] = 1; st[d, "tool"] = ty == "BTN_TOOL_PEN" ? "pen" : "eraser"
+        st[d, "t0"] = "[" ts "]"; st[d, "t0s"] = ts; st[d, "t"] = ts; st[d, "taps"] = 0; st[d, "b"] = ""; next }
+      if (!on[d]) next
+      if ((ty == "BTN_TOOL_PEN" || ty == "BTN_TOOL_RUBBER") && v == "UP") { done(); next }
+      if (ty == "BTN_TOUCH" && v == "DOWN") st[d, "taps"]++
+      else if ((ty == "BTN_STYLUS" || ty == "BTN_STYLUS2" || ty == "BTN_STYLUS3") && v == "DOWN") { bn = tolower(substr(ty, 5)); if (index(st[d, "b"] ",", "," bn ",") == 0) st[d, "b"] = st[d, "b"] "," bn }
+      else if (ty == "ABS_PRESSURE") { p = hex(v); if (!((d, "p") in st) || p > st[d, "p"]) st[d, "p"] = p }
+      else if (ty == "ABS_TILT_X") rng("tx", hex(v)); else if (ty == "ABS_TILT_Y") rng("ty", hex(v))
+      else if (ty == "ABS_X") rng("x", hex(v)); else if (ty == "ABS_Y") rng("y", hex(v))
+    }' >> "$_pl_out"
+}
+
 # Latitude 7320 Detachable: the BIOS enables SoundWire link 2 and declares an RT1308 amp there that is not fitted (Windows
 # enumerates only RT711 link 0, RT1316 link 1, RT714 link 3; the mono topology does not use link 2). Started empty, link 2 logs
 # "Bus clash for control word" x11 and, 3 s later, "Clock stop failed -110" before the driver powers it down anyway.
