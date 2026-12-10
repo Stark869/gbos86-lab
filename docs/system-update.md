@@ -194,6 +194,19 @@ the set stays byte for byte the installed signed one. The next start checks it a
 Googlebook OS card's "Install build N from Google", shown when Google's server offers this build a delta to a newer one that no
 gbOS86 update brings yet. Details: `docs/google-direct-update-study.md` section 6c, steps 4 and 5.
 
+**Later gbOS86 updates keep that Google build.** A lab update made for an older Google build is no longer blocked: the app
+stages it with `stage --keep-google`, which first runs the port check of the update's own patches and scripts against the
+installed build (same build: `=DATE`; NEEDS-PORT stops it). At the next start `su_keep_google` checks our signature as usual,
+then the kept Google proof against the installed super.img partition by partition, and installs the update with super.img and
+super.layout left as they are and patched/MANIFEST given the installed build line. A delta made for the set the Google build
+was installed over still applies (`info` gives `local_base`).
+
+**The modification check of such a set** (`audit`): `update/local/` keeps Google's proof, the gbOS86 set it was made from
+(`base.manifest`) and that set's signature when it is known. `local_base=signed` (our signature checks out), `local_record=ok`
+(the record is that set with only the Google-side lines changed, and still the one installed), `local_google=signed` (Google's
+signature; `ok` with `--deep`: every partition of super.img matches it). Any `bad` counts as modified. A published set's
+signature is now kept too (`update/set.sig`, `signed=yes`); sets committed by an older updater say `signed=unknown`.
+
 ### Google's delta OTA (about 120 MB instead of 7.7 GB)
 
 Before Google's full image, the app tries Google's own **delta OTA** from the installed build to the update's (`core/GoogleDelta.java`).
@@ -420,7 +433,8 @@ update's state, backups and kernel copy, and copies the stick's `system.manifest
 | `gbos/update/state`, `plan`, `engine.sh`, `kernel.prev` | the pending update (never edit them) |
 | `gbos/update/status.txt`, `history.txt` | the last result, and the last 200 |
 | `gbos/update/boot-ok`, `android-started`, `rollback-request` | markers (the last one is yours to create) |
-| `gbos/update/installed-local`, `port-check.txt` | the installed set was made on the laptop from Google's update (lab); the last port check |
+| `gbos/update/installed-local`, `local/`, `port-check.txt` | the installed set was made on the laptop from Google's update (lab), its Google proof and base set; the last port check |
+| `gbos/update/set.sig` | the installed published set's signature (the audit's `signed=`) |
 
 ## Limits and open points
 

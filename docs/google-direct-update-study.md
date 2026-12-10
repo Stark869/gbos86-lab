@@ -246,6 +246,16 @@ changed after staging refused at boot.
 Not yet on the laptop: the installed set needs `google-ota.pub` and `port_anchors.txt`, which come with the next lab update.
 Google's server must also offer a newer build than the installed one (today the laptop runs 17068098, the newest).
 
+**After a direct install (done 2026-12-10, lab, PC-tested).** Two gaps closed:
+* *Lab updates kept coming?* No: the app refused a gbOS86 update with an older Google build than the installed one. Now it
+  stages it with `--keep-google`. The laptop checks the update's patches against the installed build (port check, same-build
+  mode), then at boot Google's kept proof against super.img, and keeps the Google build. See docs/system-update.md.
+* *Integrity:* Google's proof was deleted after the commit, and the laptop-made record had nothing to compare with. Now
+  `update/local/` keeps the proof and the signed gbOS86 set the record was made from, and the audit checks the chain: our
+  signature on the base set, the record = that set + the Google-side lines, Google's signature, and (`--deep`) every partition.
+  Found while testing: a record edited after the install also lost the link to `installed-local`, and the audit then took it
+  for a plain published set. The audit now decides "local" from the kept data.
+
 ## 7. Recommendation
 
 1. **Phase 1 first, in the lab:** about 1-2 weeks of work. In order: Google payload signature check (Java + bc), feed-less

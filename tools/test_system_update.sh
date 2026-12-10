@@ -524,9 +524,44 @@ mk_src "$T/s8" 16000002 v8; cp "$T/gk.pub" "$T/s8/usb/google-ota.pub"; mk_tree "
 B8=$(build v8 "$T/s8" "$T/t8" 500) || bad "build v8"
 inbox "$B8"; boot >/dev/null; android_ok
 check "a published set installed after it clears local (info local=no)" "SU info '$G' > '$T/o' && grep -qx 'seq=500' '$T/o' && grep -qx 'local=no' '$T/o' && [ ! -f '$G/update/installed-local' ]"
+check "a published set's commit keeps its signature: audit signed=yes" "SU audit '$G' | grep -qx 'signed=yes'"
 # rollback of a local set
 install_set "$B7"; GS >/dev/null 2>&1; boot >/dev/null; touch "$G/update/rollback-request"
 check "local set: rollback restores the previous set exactly" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$S7\" ] && grep -q 'rolled back' '$G/update/status.txt' && [ ! -f '$G/update/installed-local' ]"
+# a later gbOS86 set made for the older Google build goes on top of the Google build from Google, which stays (stage --keep-google)
+mk_src "$T/s9" 16000001 v7; cp "$T/gk.pub" "$T/s9/usb/google-ota.pub"; echo "# v9" >> "$T/s9/usb/hook.sh"; echo "fw-c v9" > "$T/s9/usb/firmware/c.bin"
+B9=$(build v9 "$T/s9" "$T/t7" 500 --base "$B7/manifest") || bad "build v9"
+install_set "$B7"; GS >/dev/null 2>&1; boot >/dev/null; android_ok; SL=$(snap)
+KS() { (export SYSUPDATE_TEST_PORT_RC=${PRC:-0}; SU stage "$B9" --gbos "$G" "$@"); }
+check "keep-google: info gives the local set's base (the delta's base fits)" "SU info '$G' | grep -qx 'local_base=$(sha256sum "$B7/manifest" | cut -c1-64)'"
+check "keep-google: without --keep-google the update needs files (exit 3)" "SU stage '$B9' --gbos '$G' > '$T/o' 2>&1; [ \$? = 3 ] && grep -q NEEDS-FILES '$T/o'"
+check "keep-google: patches that do not fit the installed build say NEEDS-PORT (exit 3), stage nothing" "PRC=3 KS --keep-google > '$T/o' 2>&1; [ \$? = 3 ] && grep -q NEEDS-PORT '$T/o' && [ -z \"\$(ls '$G/update.inbox' 2>/dev/null)\" ]"
+check "keep-google: stages the delta with keep-google and patched/MANIFEST" "KS --keep-google >/dev/null 2>&1 && _kb=\$(ls -d '$G'/update.inbox/gbos86-update-*) && [ -f \"\$_kb/keep-google\" ] && [ -f \"\$_kb/files/patched/MANIFEST\" ] && [ ! -e \"\$_kb/files/super.img\" ]"
+check "keep-google boots: trying, local=1, Google build 16000002 kept" "[ \$(boot) = 0 ] && [ \"\$(st phase)\" = trying ] && [ \"\$(st local)\" = 1 ] && [ \"\$(st google_new)\" = 16000002 ] && grep -q 'kept: installed from Google' '$G/update/status.txt'"
+check "keep-google: super.img is Google's from Google, hook.sh and firmware are the new set's" "cmp -s '$T/gn/super.img' '$G/super.img' && cmp -s '$T/s9/usb/hook.sh' '$G/hook.sh' && grep -qx 'fw-c v9' '$G/firmware/c.bin'"
+check "keep-google: patched/MANIFEST is the set's with the installed build line; record seq 500, build 16000002" "grep -qx '# build $(FP 16000002)' '$G/patched/MANIFEST' && grep -qx 'seq 500' '$G/system.manifest' && grep -qx 'google_build 16000002' '$G/system.manifest'"
+android_ok
+check "keep-google: committed; audit: local, base signed by gbOS86, record ok, Google signed, nothing modified" "[ ! -f '$G/update/state' ] && SU audit '$G' > '$T/o' && grep -qx 'local=google' '$T/o' && grep -qx 'local_base=signed' '$T/o' && grep -qx 'local_record=ok' '$T/o' && grep -qx 'local_google=signed' '$T/o' && grep -qx 'modified=no' '$T/o'"
+check "audit --deep: every partition matches Google's signature" "SU audit '$G' --deep | grep -qx 'local_google=ok'"
+cp "$G/system.manifest" "$T/rec"; sed -i 's/^commit .*/commit 2222222222222222222222222222222222222222/' "$G/system.manifest"
+check "audit: a record changed beyond the Google build is local_record=bad, modified" "SU audit '$G' > '$T/o'; grep -qx 'local_record=bad' '$T/o' && grep -qx 'modified=yes' '$T/o'"
+cp "$T/rec" "$G/system.manifest"; cp "$G/super.img" "$T/sup"; printf X | dd of="$G/super.img" bs=1 seek=5000 conv=notrunc 2>/dev/null
+check "audit --deep: a partition that is not Google's is local_google=bad, modified" "SU audit '$G' --deep > '$T/o'; grep -qx 'local_google=bad' '$T/o' && grep -qx 'modified=yes' '$T/o'"
+cp "$T/sup" "$G/super.img"
+cp "$G/update/local/google.proof" "$T/gpr"; printf X | dd of="$G/update/local/google.proof" bs=1 seek=60 conv=notrunc 2>/dev/null
+check "audit: a changed Google proof is local_google=bad" "SU audit '$G' | grep -qx 'local_google=bad'"
+cp "$T/gpr" "$G/update/local/google.proof"
+# boot refusals and rollback of a keep-google set
+install_set "$B7"; GS >/dev/null 2>&1; boot >/dev/null; android_ok; SL=$(snap); KS --keep-google >/dev/null 2>&1
+printf X | dd of="$G/super.img" bs=1 seek=100 conv=notrunc 2>/dev/null; SL2=$(snap)
+check "keep-google refused at boot: the installed super.img is not Google's any more, nothing switched" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$SL2\" ] && grep -q 'not the one Google signed' '$G/update/status.txt'"
+install_set "$B7"; GS >/dev/null 2>&1; boot >/dev/null; android_ok; SL=$(snap); LB0=$(cat "$G/update/local/base.manifest" | sha256sum); KS --keep-google >/dev/null 2>&1
+echo "set=$(sha256sum "$G/system.manifest" | cut -c1-64)x" > "$T/kg"; sed -i "2s/.*/local $(printf '%064d' 0)/" "$G"/update.inbox/*/keep-google
+check "keep-google refused at boot: staged for another installed set" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$SL\" ] && grep -q 'keep another installed' '$G/update/status.txt'"
+KS --keep-google >/dev/null 2>&1; boot >/dev/null; touch "$G/update/rollback-request"
+check "keep-google: rollback restores the local set and its Google proof and base" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$SL\" ] && [ \"\$(sha256sum < '$G/update/local/base.manifest')\" = \"\$LB0\" ] && SU info '$G' | grep -qx 'local=google' && [ ! -e '$G/update/local.new' ]"
+install_set "$B7"
+check "keep-google: refused on a set that is not from Google" "! KS --keep-google >/dev/null 2>&1"
 # google-stage refusals: nothing reaches the inbox
 install_set "$B7"
 check "google-stage: refuses a proof signed by another key" "! GP=$T/gn/proof.otherkey GS >/dev/null 2>&1 && [ -z \"\$(ls '$G/update.inbox' 2>/dev/null)\" ]"

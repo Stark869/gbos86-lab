@@ -10,7 +10,8 @@
 #   boot G LOGDIR BOOTN [--efi-dir DIR]    stage0 (early_patch.sh / stage0_init.sh): finish/undo a pending update, else activate the inbox.
 #                                          Exit 0 = continue booting, 10 = reboot now (the kernel changed).
 #   verify BUNDLE [--pub FILE] [--installed G]   signature, manifest, bundle contents, hashes (and the final set against G). PC and device.
-#   stage SRC [--gbos G] [--prune-logs] [--status FILE]   Android, as root: copy a bundle folder (or .tar) into update.inbox (listed files only).
+#   stage SRC [--gbos G] [--prune-logs] [--status FILE] [--keep-google]   Android, as root: copy a bundle folder (or .tar) into update.inbox
+#                                          (listed files only). --keep-google: over a Google build from Google, keep it (su_keep_google)
 #   cancel [--gbos G]                      remove bundles waiting in update.inbox (nothing installed is touched)
 #   status [--gbos G]                      installed set, pending update, last result
 #   request                                init service for the app: one request from the app's private folder (docs/system-update.md)
@@ -205,7 +206,7 @@ su_walk() {
     $0 == "===" { files = 1; next }
     $0 !~ /^[A-Za-z0-9._+,@=~\/-]+$/ { print "name not allowed: " $0; exit }
     !files { if (!($0 in okd)) { print "folder not in the manifest: " $0; exit }; next }
-    $0 == "./manifest" || $0 == "./manifest.sig" || $0 == "./" SC { next }
+    $0 == "./manifest" || $0 == "./manifest.sig" || $0 == "./" SC || $0 == "./keep-google" { next }
     $0 == "./files/EFI/BOOTX64.EFI" { print "1" > (O "/kdelivered"); next }
     ($0 in okf) { print okf[$0] > (O "/delivered"); next }
     { print "file not in the manifest: " $0; exit }')
@@ -535,8 +536,10 @@ su_prepare_kernel() { # writes BOOTX64.NEW (checked) when the set's kernel diffe
 su_activate() { # the bundle is in $ST
   su_tty "checking the system update in update.staging (about a minute) ..."
   PUB=$G/sysupdate.pub
-  SU_LOCAL=0
+  SU_LOCAL=0; SU_KEEP=0
   if [ -f "$ST/local" ]; then su_verify_local "$ST" "$W/v" || return 1; SU_LOCAL=1   # made on the laptop from Google's update
+  elif [ -f "$ST/keep-google" ]; then   # a gbOS86 set over a Google build from Google, which stays
+    SU_TRUST_STAGED=1 su_verify_bundle "$ST" "$PUB" "$W/v" || return 1; su_keep_google "$ST" "$W/v" || return 1; SU_LOCAL=1; SU_KEEP=1
   else SU_TRUST_STAGED=1 su_verify_bundle "$ST" "$PUB" "$W/v" || return 1; fi
   rm -rf "$U/p"; cp -r "$W/v/p" "$U/p"
   NEWID=$SU_ID
@@ -556,6 +559,8 @@ su_activate() { # the bundle is in $ST
   _lp=$G/super.layout; grep -qxF super.layout "$U/p/delivered" && _lp=$ST/files/super.layout
   _fp=$(su_super_fingerprint "$_sp" "$_lp" 15)
   [ "$_fp" = "$_nfp" ] || { SU_ERR="super.img is not Google build $_nb (its fingerprint: ${_fp:-unreadable})"; return 1; }
+  rm -rf "$U/local.new"
+  if [ "$SU_LOCAL" = 1 ]; then su_local_keepdata "$([ "$SU_KEEP" = 1 ] && echo keep || echo stage)" || { rm -rf "$U/local.new"; SU_ERR="cannot write update/local.new"; return 1; }; fi
   su_prepare_kernel || return 1
   su_make_plan || { su_fail_cleanup; return 1; }
   # space for the small files' backup copies, the kernel backup and the new system.manifest
@@ -583,21 +588,30 @@ su_activate() { # the bundle is in $ST
   _t=1; _bs=$BN; [ "$SU_REBOOT" = 1 ] && { _t=0; _bs=; }
   su_state_write "phase=trying" "set=$NEWID" "old=$OLDID" "seq=$_nseq" "google_old=$_ob" "google_new=$_nb" "kernel=${SU_KCHANGE:-0}" "tries=$_t" "boots=$_bs" "efi=${KREL:-}" "local=$SU_LOCAL"
   rm -f "$U/boot-ok" "$U/android-started" "$U/rollback-request"
-  su_status "installed set seq $_nseq (Google build $_nb$([ "$SU_LOCAL" = 1 ] && echo ', straight from Google'), commit $(su_mval "$U/p" commit)); trying it, rollback after ${MAXTRIES} failed boots"
+  su_status "installed set seq $_nseq (Google build $_nb$([ "$SU_KEEP" = 1 ] && echo ', kept: installed from Google' || { [ "$SU_LOCAL" = 1 ] && echo ', straight from Google'; }), commit $(su_mval "$U/p" commit)); trying it, rollback after ${MAXTRIES} failed boots"
   su_tty "installed. $([ "$SU_REBOOT" = 1 ] && echo 'New kernel: restarting now.' || echo 'Starting it now.')"
   return 0
 }
 su_state_clear() {
   rm -f "$U/state" "$U/state.part" "$U/plan" "$U/plan.part" "$U/engine.sh" "$U/kernel.prev" "$U/kernel.prev.part" "$U/boot-ok" "$U/android-started" \
     "$U/rollback-request" "$U/staged.name" "$U/data-protected"
-  rm -rf "$PREV" "$U/p"; sync
+  rm -rf "$PREV" "$U/p" "$U/local.new"; sync
 }
 
 su_commit() {
   su_state_set phase committing
   _s=$(su_st set); _q=$(su_st seq)
   # update/installed-local: the installed set was made on this laptop from Google's update (audit/info say so; any later set clears it)
-  if [ "$(su_st local)" = 1 ]; then echo "set=$_s google_build=$(su_st google_new) seq=$_q" > "$U/installed-local"; else rm -f "$U/installed-local"; fi
+  # update/local: Google's proof and the gbOS86 set a local set was made from (audit); update/set.sig: a published set's signature
+  if [ "$(su_st local)" = 1 ]; then
+    [ -d "$U/local.new" ] && { rm -rf "$U/local"; mv "$U/local.new" "$U/local"; }
+    echo "set=$_s google_build=$(su_st google_new) seq=$_q" > "$U/installed-local"; rm -f "$U/set.sig"
+  else
+    rm -rf "$U/local" "$U/local.new"; rm -f "$U/installed-local"
+    if [ -f "$ST/manifest.sig" ] && [ "$(su_sha "$ST/manifest")" = "$_s" ]; then cp "$ST/manifest.sig" "$U/set.sig.part" && mv -f "$U/set.sig.part" "$U/set.sig"
+    elif [ -d "$ST" ]; then rm -f "$U/set.sig"; fi
+  fi
+  sync
   rm -rf "$PREV" "$ST"; su_state_clear
   su_status "update committed: set seq $_q works (Android finished booting)"
   su_log "committed set $_s"
@@ -755,9 +769,9 @@ su_copy_checked() {
 }
 
 cmd_stage() {
-  _src=; _prune=0; SU_STATUSF=; _g=
+  _src=; _prune=0; SU_STATUSF=; _g=; _keep=0
   while [ $# -gt 0 ]; do
-    case "$1" in --gbos) _g=$2; shift 2;; --prune-logs) _prune=1; shift;; --status) SU_STATUSF=$2; shift 2;; -*) su_die "stage: unknown option $1";; *) _src=$1; shift;; esac
+    case "$1" in --gbos) _g=$2; shift 2;; --prune-logs) _prune=1; shift;; --keep-google) _keep=1; shift;; --status) SU_STATUSF=$2; shift 2;; -*) su_die "stage: unknown option $1";; *) _src=$1; shift;; esac
   done
   [ -n "$_src" ] || su_die "usage: stage BUNDLE_FOLDER|BUNDLE.tar [--gbos DIR] [--prune-logs]"
   su_need_root; su_gbos "$_g"; su_rw_check "$G"; su_tmp
@@ -785,10 +799,23 @@ cmd_stage() {
   su_verify_sig_dir "$_src" || su_die "$SU_ERR"
   P=$W/s/p
   _seq=$(su_mval "$P" seq); _name=gbos86-update-$(printf '%012d' "$_seq")-$(echo "$SU_ID" | cut -c1-12)
+  if [ $_keep = 1 ]; then   # keep the Google build installed straight from Google (su_keep_google at the next start)
+    _kli=$(su_local_installed "$G")
+    [ -n "$_kli" ] || su_die "--keep-google: the installed set is not a Google build installed from Google"
+    [ "$(su_mval "$P" google_build)" -lt "${_kli#google_build=}" ] || su_die "--keep-google: this update has Google build $(su_mval "$P" google_build), not older than the installed ${_kli#google_build=}: install it without --keep-google"
+  fi
   # which listed files to copy: present in the bundle, and not already installed with the same hash
   su_progress "comparing the bundle with the installed files (up to a minute)"
   : > "$W/copy"; : > "$W/lack"
   while read -r _h _s _p; do
+    if [ $_keep = 1 ]; then case $_p in
+      super.img|super.layout) continue;;   # the installed Google build's stay
+      patched/MANIFEST)   # always staged: the boot check gives it the installed build line
+        if [ -e "$_src/files/$_p" ]; then su_copy_checked "$_src/files/$_p" "$W/kman" || su_die "$SU_ERR"
+        else su_local_manifest "$G/patched/MANIFEST" "$(su_mval "$P" google_fingerprint)" > "$W/kman"; fi
+        [ "$(su_sha "$W/kman")" = "$_h" ] || echo "$_p" >> "$W/lack"
+        continue;;
+    esac; fi
     if [ ! -e "$_src/files/$_p" ]; then   # not in the bundle: the installed copy must already be the set's (as the boot check demands)
       [ "$(su_size "$G/$_p")" = "$_s" ] && [ "$(su_sha "$G/$_p")" = "$_h" ] || echo "$_p" >> "$W/lack"
       continue
@@ -801,6 +828,25 @@ cmd_stage() {
     su_say "NEEDS-FILES: this installed system lacks $(wc -l < "$W/lack") file(s) of the set that the bundle does not include: $(head -n 5 "$W/lack" | tr '\n' ' ')"
     su_say "use a full bundle (or the stick's menu 1)"
     exit 3
+  fi
+  if [ $_keep = 1 ]; then   # do this update's patches and scripts fit the Google build installed here? (port check, same build)
+    su_progress "checking that this update's patches fit the installed Google build ${_kli#google_build=}"
+    _kpa=$G/port_anchors.txt; [ -e "$_src/files/port_anchors.txt" ] && _kpa=$_src/files/port_anchors.txt
+    _kho=$G/hook.sh; [ -e "$_src/files/hook.sh" ] && _kho=$_src/files/hook.sh
+    _gsw=; su_running_props
+    if [ -n "$SU_TEST" ] && [ -n "${SYSUPDATE_TEST_PORT_RC:-}" ]; then _rc=$SYSUPDATE_TEST_PORT_RC; echo "STOP test" > "$W/pc.report"
+    else
+      _root=$W/pc-root
+      su_super_mount "$G/super.img" "$G/super.layout" "$_root" || { su_super_umount "$_root"; su_die "$SU_ERR"; }
+      su_port_check "$_root" "$W/kman" "$_kpa" "$_kho" "$W/pc" "$_gsw" "$_rr" "$_rb" "=$_rd" ""; _rc=$?
+      su_super_umount "$_root"; cp "$W/pc/report" "$W/pc.report" 2>/dev/null
+    fi
+    mkdir -p "$U"; cp "$W/pc.report" "$U/port-check.txt" 2>/dev/null
+    if [ "$_rc" != 0 ]; then
+      grep '^STOP' "$W/pc.report" 2>/dev/null | head -n 8 >&2
+      [ "$_rc" = 3 ] && { su_say "NEEDS-PORT: this update's patches do not fit Google build ${_kli#google_build=} installed here (gbos/update/port-check.txt)"; exit 3; }
+      su_die "${SU_ERR:-port check failed}"
+    fi
   fi
   _k=
   if [ -e "$_src/files/EFI/BOOTX64.EFI" ]; then _k=1; fi
@@ -831,6 +877,11 @@ cmd_stage() {
       echo "$_h $_s $(su_tailsha "$INBOX/$_name.part/files/$_p") files/$_p" >> "$INBOX/$_name.part/$SU_CHECKED"; su_dropclean
     fi
   done < "$W/copy"
+  if [ $_keep = 1 ]; then
+    mkdir -p "$INBOX/$_name.part/files/patched" && cp "$W/kman" "$INBOX/$_name.part/files/patched/MANIFEST" \
+      && printf 'gbos86-keep-google 1\nlocal %s\n' "$(su_sha "$G/system.manifest")" > "$INBOX/$_name.part/keep-google" \
+      || { rm -rf "${INBOX:?}/${_name:?}.part"; su_die "cannot write to $INBOX"; }
+  fi
   # folders the set declares (so the walk at boot finds only declared ones)
   if [ -n "$_k" ]; then
     su_copy_checked "$_src/files/EFI/BOOTX64.EFI" "$INBOX/$_name.part/files/EFI/BOOTX64.EFI" || { rm -rf "$INBOX/$_name.part"; su_die "$SU_ERR"; }
@@ -876,8 +927,28 @@ cmd_audit() {
   case "$_c" in 0000000000000000000000000000000000000000) _src=unknown;; *-dirty) _src=dirty;; *) _src=git;; esac
   echo "manifest=ok"; echo "set=$(su_sha "$_m")"; echo "seq=$(su_mval "$W/a" seq)"; echo "commit=$_c"; echo "source=$_src"
   echo "google_build=$(su_mval "$W/a" google_build)"
-  [ -n "$(su_local_installed "$G")" ] && echo "local=google" || echo "local=no"
   : > "$W/a/chk"; : > "$W/a/res"
+  # local by the kept data, not by update/installed-local's set id: a record edited afterwards must not pass for a published set
+  if [ -f "$U/local/google.proof" ] && [ -f "$U/installed-local" ]; then
+    # a Google build from Google: the record must be a gbOS86 set (signed, when its signature is known) with only the Google-side
+    # lines changed, and super.img's partitions what Google signed (every partition with --deep; the signature always)
+    _ld=$U/local; _am=$_m   # su_verify_sig and su_google_proof use _m themselves
+    echo "local=google"
+    if [ ! -f "$_ld/base.manifest.sig" ]; then echo "local_base=unsigned"
+    elif su_verify_sig "$_ld/base.manifest" "$_ld/base.manifest.sig" "$G/sysupdate.pub"; then echo "local_base=signed"
+    else echo "local_base=bad"; echo "changed update/local/base.manifest (not the signed gbOS86 set)" >> "$W/a/res"; fi
+    if su_local_record_ok "$_ld/base.manifest" "$_am" && [ -n "$(su_local_installed "$G")" ]; then echo "local_record=ok"
+    else echo "local_record=bad"; echo "changed system.manifest (more than the Google build differs from the gbOS86 set)" >> "$W/a/res"; fi
+    if ! su_google_proof "$_ld/google.proof" "$G/google-ota.pub" "$W/gp" 2>/dev/null; then echo "local_google=bad"; echo "changed update/local/google.proof (Google's signature does not check out)" >> "$W/a/res"
+    elif [ $_deep = 0 ]; then echo "local_google=signed"
+    elif su_local_check_super "$G/super.img" "$G/super.layout" "$W/gp/parts" "$G/super.layout" 2>/dev/null; then echo "local_google=ok"
+    else echo "local_google=bad"; echo "changed super.img ($SU_ERR)" >> "$W/a/res"; fi
+  else
+    echo "local=no"
+    if [ ! -f "$U/set.sig" ]; then echo "signed=unknown"
+    elif _am=$_m; su_verify_sig "$_am" "$U/set.sig" "$G/sysupdate.pub"; then echo "signed=yes"
+    else echo "signed=bad"; echo "changed system.manifest (not the signed set)" >> "$W/a/res"; fi
+  fi
   while read -r _h _s _p; do
     if [ ! -f "$G/$_p" ]; then echo "missing $_p" >> "$W/a/res"; continue; fi
     [ "$(su_size "$G/$_p")" = "$_s" ] || { echo "changed $_p" >> "$W/a/res"; continue; }
@@ -909,7 +980,7 @@ cmd_info() {
   [ -n "$_ib" ] || _ib=$(su_fp_build "$(getprop ro.system.build.fingerprint 2>/dev/null)")
   [ -n "$_ib" ] || _ib=$(su_fp_build "$(sed -n 's/^# build //p' "$G/patched/MANIFEST" 2>/dev/null | head -n 1)")
   echo "google_build=${_ib:-0}"
-  [ -n "$(su_local_installed "$G")" ] && echo "local=google" || echo "local=no"
+  if [ -n "$(su_local_installed "$G")" ]; then echo "local=google"; echo "local_base=$(su_sha "$U/local/base.manifest")"; else echo "local=no"; echo "local_base="; fi
   # the direct install from Google (lab): Google's key line and the installed partitions, for the app's own early check
   _gk=$(sed -n '2{/^rsa [0-9]\{3,5\} [0-9]\{1,10\} [0-9A-F]\{256,1024\}$/p}' "$G/google-ota.pub" 2>/dev/null); echo "google_pub=$_gk"
   echo "layout=$(awk '$1 ~ /^[a-z][a-z0-9_]*_a$/ { printf "%s ", $1 }' "$G/super.layout" 2>/dev/null)"
@@ -965,6 +1036,7 @@ cmd_request() {
   _pn=$(sed -n 's/^part \([a-z][a-z0-9_]\{0,35\}\)$/\1/p' "$W/req" | head -n 1)
   _pbytes=$(sed -n 's/^bytes \([1-9][0-9]\{0,12\}\)$/\1/p' "$W/req" | head -n 1)
   _prt=$(sed -n 's/^runtime \([01]\)$/\1/p' "$W/req" | head -n 1)
+  _kg=$(sed -n 's/^keep_google \([01]\)$/\1/p' "$W/req" | head -n 1)
   SU_STATUSF=$W/progress
   respond() { { echo "gbos86-sysupdate-response 1"; echo "id $_id"; echo "state $1"; shift; cat; } > "$_rs.part"; chown "$_uid:$_uid" "$_rs.part"; chmod 600 "$_rs.part"; mv -f "$_rs.part" "$_rs"; }
   echo "working" | respond running
@@ -982,7 +1054,7 @@ cmd_request() {
       [ -n "$_base" ] || _real=
       case "$_real" in "$_base"/?*) ;; *) echo "the bundle must be in this user's shared storage or the app's own folder" | respond failed; exit 1;; esac
       ( while sleep 1; do [ -f "$W/progress" ] && respond running < "$W/progress"; done ) & _pp=$!
-      _o=$( ( set -- stage "$_real" --status "$W/progress"; [ "$_pr" = 1 ] && set -- "$@" --prune-logs; if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" "$@"; else sh "$0" "$@"; fi ) 2>&1); _r=$?
+      _o=$( ( set -- stage "$_real" --status "$W/progress"; [ "$_pr" = 1 ] && set -- "$@" --prune-logs; [ "$_kg" = 1 ] && set -- "$@" --keep-google; if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" "$@"; else sh "$0" "$@"; fi ) 2>&1); _r=$?
       kill "$_pp" 2>/dev/null; wait "$_pp" 2>/dev/null
       if [ $_r = 0 ] && [ -n "$_aw" ]; then
         su_log "staged although the app warned that the system is modified ($_aw); the user chose to install anyway"
@@ -1807,8 +1879,11 @@ su_port_check() {
   else
     [ "$_rel" = "$_rrel" ] && su_pc OK "build: Android $_rel, as installed" || su_pc STOP "build: Android $_rel, the installed system is $_rrel (a new release needs a gbOS86 port)"
     [ "$_br" = "$_rbr" ] && su_pc OK "build: branch $_br, as installed" || su_pc STOP "build: branch $_br ($_id), the installed system is $_rbr"
-    case "$_date$_rdate" in *[!0-9]*) su_pc STOP "build: bad build date ($_date, installed $_rdate)";;
-      *) [ "$_date" -gt "$_rdate" ] && su_pc OK "build: newer than the installed one ($_date > $_rdate)" || su_pc STOP "build: not newer than the installed one ($_date <= $_rdate)";; esac
+    case "$_rdate" in
+      =*) [ "$_date" = "${_rdate#=}" ] && su_pc OK "build: the installed one ($_date)" || su_pc STOP "build: not the installed one ($_date, installed ${_rdate#=})";;
+      *) case "$_date$_rdate" in *[!0-9]*) su_pc STOP "build: bad build date ($_date, installed $_rdate)";;
+           *) [ "$_date" -gt "$_rdate" ] && su_pc OK "build: newer than the installed one ($_date > $_rdate)" || su_pc STOP "build: not newer than the installed one ($_date <= $_rdate)";; esac;;
+    esac
   fi
   # 2. patches and watched files (patched/MANIFEST)
   while read -r _k _a _b _c; do
@@ -1979,13 +2054,8 @@ su_verify_local() { # BUNDLE OUTDIR: the checks above; writes BUNDLE/manifest an
     || { SU_ERR="patched/MANIFEST is not the installed one for build $_lgb (only its build line may change)"; return 1; }
   # the set's manifest: the installed one with the new build and these three files
   { for _f in patched/MANIFEST super.img super.layout; do echo "$(su_sha "$_lb/files/$_f") $(su_size "$_lb/files/$_f") $_f"; done; } > "$_lo/new3"
-  awk -v seq="$_lseq" -v gb="$_lgb" -v fp="$_lfp" -v cr="$_lcr" -v N="$_lo/new3" '
-    BEGIN { while ((getline l < N) > 0) { split(l, a, " "); nf[a[3]] = a[1] " " a[2] } }
-    /^seq / { print "seq " seq; next } /^google_build / { print "google_build " gb; next }
-    /^google_fingerprint / { print "google_fingerprint " fp; next } /^created / { print "created " cr; next }
-    $1 == "f" && ($4 in nf) { print "f " nf[$4] " " $4; done[$4] = 1; next }
-    { print }
-    END { for (k in nf) if (!(k in done)) exit 3 }' "$G/system.manifest" > "$_lo/manifest" || { SU_ERR="the installed set does not list super.img, super.layout and patched/MANIFEST"; return 1; }
+  su_local_derive "$G/system.manifest" "$_lo/new3" "$_lgb" "$_lfp" "$_lseq" "$_lcr" > "$_lo/manifest" \
+    || { SU_ERR="the installed set does not list super.img, super.layout and patched/MANIFEST"; return 1; }
   su_parse_manifest "$_lo/manifest" "$_lo/p" || return 1
   printf 'patched/MANIFEST\nsuper.img\nsuper.layout\n' > "$_lo/p/delivered"
   cp "$_lo/manifest" "$_lb/manifest.part" && mv -f "$_lb/manifest.part" "$_lb/manifest" || { SU_ERR="cannot write the set's manifest"; return 1; }
@@ -1993,7 +2063,90 @@ su_verify_local() { # BUNDLE OUTDIR: the checks above; writes BUNDLE/manifest an
   su_log "local bundle: Google build $_lgb, signed by Google, made for the installed set; set $SU_ID"
   return 0
 }
+su_local_derive() { # BASE_MANIFEST NEW3 GOOGLE_BUILD FINGERPRINT SEQ CREATED: BASE with those fields and the 3 Google-side files changed
+  awk -v gb="$3" -v fp="$4" -v seq="$5" -v cr="$6" -v N="$2" '
+    BEGIN { while ((getline l < N) > 0) { split(l, a, " "); nf[a[3]] = a[1] " " a[2] } }
+    /^seq / { print "seq " seq; next } /^google_build / { print "google_build " gb; next }
+    /^google_fingerprint / { print "google_fingerprint " fp; next } /^created / { print "created " cr; next }
+    $1 == "f" && ($4 in nf) { print "f " nf[$4] " " $4; done[$4] = 1; next }
+    { print }
+    END { for (k in nf) if (!(k in done)) exit 3 }' "$1"
+}
+# su_local_record_ok BASE RECORD: RECORD is BASE with at most seq, google_build, google_fingerprint, created and the f lines of
+# super.img, super.layout and patched/MANIFEST changed (what a Google build from Google changes; the audit of a local set)
+su_local_record_ok() {
+  [ -f "$1" ] && [ -f "$2" ] && [ "$(wc -l < "$1")" = "$(wc -l < "$2")" ] || return 1
+  awk 'NR == FNR { b[FNR] = $0; next }
+    b[FNR] != $0 {
+      split(b[FNR], x, " ")
+      if (x[1] != $1) exit 1
+      if ($1 ~ /^(seq|google_build|google_fingerprint|created)$/) next
+      if ($1 == "f" && x[4] == $4 && $4 ~ /^(super\.img|super\.layout|patched\/MANIFEST)$/) next
+      exit 1
+    }' "$1" "$2"
+}
+# su_local_keepdata KIND: what the audit needs later about a local set, in update/local.new (made update/local at the commit):
+# google.proof, base.manifest (the gbOS86 set it was made from) and base.manifest.sig when that set's signature is known
+su_local_keepdata() {
+  rm -rf "$U/local.new"; mkdir -p "$U/local.new" || return 1
+  if [ "$1" = keep ]; then
+    cp "$U/local/google.proof" "$U/local.new/google.proof" && cp "$W/v/published.manifest" "$U/local.new/base.manifest" \
+      && cp "$W/v/published.sig" "$U/local.new/base.manifest.sig" || return 1
+  else
+    cp "$ST/google.proof" "$U/local.new/google.proof" || return 1
+    if [ -n "$(su_local_installed "$G")" ] && [ -f "$U/local/base.manifest" ]; then   # a newer Google build over a local set: same base
+      cp "$U/local/base.manifest" "$U/local.new/base.manifest" || return 1
+      [ -f "$U/local/base.manifest.sig" ] && { cp "$U/local/base.manifest.sig" "$U/local.new/base.manifest.sig" || return 1; }
+    else
+      cp "$G/system.manifest" "$U/local.new/base.manifest" || return 1
+      [ -f "$U/set.sig" ] && { cp "$U/set.sig" "$U/local.new/base.manifest.sig" || return 1; }
+    fi
+  fi
+  sync
+}
+# su_keep_google BUNDLE OUTDIR (stage0): a gbOS86 set with an older Google build than the one installed straight from Google,
+# staged with `stage --keep-google` (which ran the port check: the set's patches fit the installed build). After su_verify_bundle
+# (our signature): Google's kept proof against the installed super.img (each partition), then the set becomes local: its
+# patched/MANIFEST gets the installed build line, its manifest the installed Google build and super.img/super.layout.
+su_keep_google() {
+  _kb=$1; _ko=$2
+  [ "$(head -n 1 "$_kb/keep-google")" = "gbos86-keep-google 1" ] && [ "$(wc -l < "$_kb/keep-google")" = 2 ] || { SU_ERR="bad keep-google file (or a newer format)"; return 1; }
+  _kl=$(sed -n 's/^local \([0-9a-f]\{64\}\)$/\1/p' "$_kb/keep-google")
+  [ -n "$_kl" ] && [ "$_kl" = "$(su_sha "$G/system.manifest")" ] || { SU_ERR="the update was staged to keep another installed Google build"; return 1; }
+  _kli=$(su_local_installed "$G"); _kgb=${_kli#google_build=}
+  [ -n "$_kli" ] && [ -f "$U/local/google.proof" ] || { SU_ERR="the installed set is not a Google build installed from Google (nothing to keep)"; return 1; }
+  _pgb=$(su_mval "$_ko/p" google_build)
+  [ "$_pgb" -lt "$_kgb" ] || { SU_ERR="the update has Google build $_pgb, not older than the installed $_kgb: it does not need --keep-google"; return 1; }
+  if grep -qxE 'super\.img|super\.layout' "$_ko/p/delivered"; then SU_ERR="a keep-google bundle may not carry super.img or super.layout"; return 1; fi
+  grep -qxF patched/MANIFEST "$_ko/p/delivered" || { SU_ERR="the bundle lacks patched/MANIFEST (stage it with --keep-google)"; return 1; }
+  _kk=$G/google-ota.pub; grep -qxF google-ota.pub "$_ko/p/delivered" && _kk=$_kb/files/google-ota.pub
+  _kh=$(awk '$3 == "google-ota.pub" { print $1 }' "$_ko/p/f")
+  [ -n "$_kh" ] && [ "$(su_sha "$_kk")" = "$_kh" ] || { SU_ERR="the update has no Google OTA key (google-ota.pub)"; return 1; }
+  su_google_proof "$U/local/google.proof" "$_kk" "$_ko/gp" || return 1
+  su_local_check_super "$G/super.img" "$G/super.layout" "$_ko/gp/parts" "$G/super.layout" || return 1
+  _kfp=$(su_super_fingerprint "$G/super.img" "$G/super.layout" 15)
+  [ "$(su_fp_build "$_kfp")" = "$_kgb" ] || { SU_ERR="the installed super.img is not Google build $_kgb"; return 1; }
+  su_local_manifest "$_kb/files/patched/MANIFEST" "$_kfp" > "$_ko/kman" && cp "$_ko/kman" "$_kb/files/patched/MANIFEST" || { SU_ERR="cannot write patched/MANIFEST"; return 1; }
+  { echo "$(su_sha "$_kb/files/patched/MANIFEST") $(su_size "$_kb/files/patched/MANIFEST") patched/MANIFEST"
+    awk '$1 == "f" && ($4 == "super.img" || $4 == "super.layout") { print $2, $3, $4 }' "$G/system.manifest"; } > "$_ko/new3"
+  [ "$(wc -l < "$_ko/new3")" = 3 ] || { SU_ERR="the installed set does not list super.img and super.layout"; return 1; }
+  cp "$_ko/manifest" "$_ko/published.manifest" && cp "$_ko/manifest.sig" "$_ko/published.sig" || return 1
+  su_local_derive "$_ko/manifest" "$_ko/new3" "$_kgb" "$_kfp" "$(su_mval "$_ko/p" seq)" "$(su_mval "$_ko/p" created)" > "$_ko/derived" || { SU_ERR="the update does not list super.img, super.layout and patched/MANIFEST"; return 1; }
+  cp "$_ko/p/delivered" "$_ko/delivered.keep"; _kd=0; [ -f "$_ko/p/kdelivered" ] && _kd=1
+  su_parse_manifest "$_ko/derived" "$_ko/p" || return 1
+  cp "$_ko/delivered.keep" "$_ko/p/delivered"; [ $_kd = 1 ] && echo 1 > "$_ko/p/kdelivered"
+  cp "$_ko/derived" "$_kb/manifest.part" && mv -f "$_kb/manifest.part" "$_kb/manifest" || { SU_ERR="cannot write the set's manifest"; return 1; }
+  SU_ID=$(su_sha "$_ko/derived")
+  su_log "gbOS86 set seq $(su_mval "$_ko/p" seq) (made for Google build $_pgb) keeps the installed Google build $_kgb from Google; set $SU_ID"
+  return 0
+}
+su_running_props() { # -> _gsw _rr _rb _rd of the running Android (tests: SYSUPDATE_TEST_*)
+  if [ -z "${_gsw:-}" ]; then [ "$(getprop ro.gbos.software_rendering 2>/dev/null)" = 1 ] && _gsw=1 || _gsw=0; fi
+  _rr=$(getprop ro.build.version.release 2>/dev/null); _rb=$(getprop ro.build.id 2>/dev/null | cut -d. -f1-2); _rd=$(getprop ro.build.date.utc 2>/dev/null)
+  if [ -n "$SU_TEST" ]; then _rr=${SYSUPDATE_TEST_RELEASE:-$_rr}; _rb=${SYSUPDATE_TEST_BRANCH:-$_rb}; _rd=${SYSUPDATE_TEST_DATE:-$_rd}; fi
+}
 su_local_installed() { # G: "google_build=N" when the installed set was made on this laptop from Google's update (update/installed-local)
+  [ -f "$1/update/local/google.proof" ] || return 0
   _il=$(cat "$1/update/installed-local" 2>/dev/null)
   case "$_il" in "set=$(su_sha "$1/system.manifest") "*) echo "$_il" | sed -n 's/.* \(google_build=[0-9]*\).*/\1/p';; esac
 }
@@ -2019,8 +2172,7 @@ cmd_google_stage() { # SUPER LAYOUT PROOF [--gbos G] [--seq N] [--status FILE] [
   su_google_proof "$W/google.proof" "$G/google-ota.pub" "$W/gp" || su_die "$SU_ERR"
   awk '{ print $1 }' "$W/super.layout" | sed 's/_a$//' | while read -r _n; do grep -q "^$_n " "$W/gp/parts" || { echo "$_n"; break; }; done > "$W/lackp"
   [ -s "$W/lackp" ] && { su_say "NEEDS-PORT: Google's update has no $(cat "$W/lackp") partition (a new layout needs a gbOS86 port)"; exit 3; }
-  if [ -z "$_gsw" ]; then [ "$(getprop ro.gbos.software_rendering 2>/dev/null)" = 1 ] && _gsw=1 || _gsw=0; fi
-  _rr=$(getprop ro.build.version.release 2>/dev/null); _rb=$(getprop ro.build.id 2>/dev/null | cut -d. -f1-2); _rd=$(getprop ro.build.date.utc 2>/dev/null)
+  su_running_props
   _free=$(su_free_kb "$G"); _need=$(( $(su_kb "$(su_size "$_sup")") + SU_MARGIN_KB ))
   [ "${_free:-0}" -ge "$_need" ] || su_die "not enough space on GBOSSYS: the update needs $((_need / 1024)) MB, $((${_free:-0} / 1024)) MB are free"
   _name=gbos86-update-$(printf '%012d' "$_seq")-local

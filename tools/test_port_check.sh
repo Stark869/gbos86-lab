@@ -106,6 +106,8 @@ case_tree
 expect "Android 18 installed: stop" 3 '^STOP build: Android 17, the installed system is 18' --running 18 CL3B.260622 1790000000
 expect "another branch installed: stop" 3 '^STOP build: branch CL3B.260622' --running 17 BP2A.250605 1790000000
 expect "not newer than the installed build: stop" 3 '^STOP build: not newer' --running 17 CL3B.260622 1796059079
+expect "same build (=DATE, keep-google): OK" 0 '^OK build: the installed one (1796059079)' --running 17 CL3B.260622 =1796059079
+expect "same-build mode, another build installed: stop" 3 '^STOP build: not the installed one' --running 17 CL3B.260622 =1790000000
 a=$(cd "$C" && ls system/apex/*.apex | head -n 1); for d in system system_ext vendor; do mkdir -p "$C.old/$d/apex"; cp -al "$N/$d/apex/." "$C.old/$d/apex/"; done
 rm -f "$C.old/$a"; printf 'other' > "$C.old/$a"
 expect "a changed APEX: warning only" 0 "^WARN APEX: 1 changed ($(basename "$a")" $RUN --old "$C.old"

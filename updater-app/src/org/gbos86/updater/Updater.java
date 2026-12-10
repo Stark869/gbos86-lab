@@ -34,6 +34,8 @@ final class Updater {
         String googlePub = "";
         final List<String> layout = new ArrayList<>();
         boolean local;
+        /** For a local set: the gbOS86 set it was made from (a delta made for that set still fits). */
+        String localBase = "";
         boolean hasKey() { return pub.matches("[0-9A-F]{768}"); }
         boolean hasReportKey() { return reportPub.matches("[0-9A-F]{768}"); }
     }
@@ -59,6 +61,7 @@ final class Updater {
         i.googlePub = m.getOrDefault("google_pub", "").trim();
         for (String n : m.getOrDefault("layout", "").trim().split(" +")) if (n.matches("[a-z][a-z0-9_]*_a")) i.layout.add(n);
         i.local = "google".equals(m.get("local"));
+        i.localBase = m.getOrDefault("local_base", "").trim();
         return i;
     }
 
@@ -72,6 +75,8 @@ final class Updater {
         /** The installed set was made on this laptop from Google's own update (sysupdate.sh google-stage; lab). */
         boolean local;
         long googleBuild;
+        /** local sets: base signed|unsigned|bad, record ok|bad, google signed|ok|bad; published sets: signed yes|unknown|bad */
+        String localBase = "", localRecord = "", localGoogle = "", signed = "";
         int changed, missing, added;
         final List<String> files = new ArrayList<>();
         /** official | unpublished | unknown (not checked: no network, no commit) */
@@ -94,6 +99,10 @@ final class Updater {
         a.commit = m.getOrDefault("commit", "");
         a.set = m.getOrDefault("set", "");
         a.local = "google".equals(m.get("local"));
+        a.localBase = m.getOrDefault("local_base", "");
+        a.localRecord = m.getOrDefault("local_record", "");
+        a.localGoogle = m.getOrDefault("local_google", "");
+        a.signed = m.getOrDefault("signed", "");
         a.googleBuild = num(m.get("google_build"));
         a.changed = (int) num(m.get("changed"));
         a.missing = (int) num(m.get("missing"));
@@ -133,8 +142,16 @@ final class Updater {
         else if ("unpublished".equals(a.published)) sb.append("Built from commit ").append(c7).append(", which is not in the project's published sources (a local or forked build).");
         else if ("git".equals(a.source)) sb.append("Built from commit ").append(c7).append(" (not checked against GitHub: no connection).");
         else sb.append("Unknown origin (the record names no commit).");
-        if (a.local) sb.append(" Its Google build (").append(a.googleBuild).append(") was installed directly from Google: signed by Google, "
-                + "checked on this laptop; the rest is that gbOS86 set unchanged.");
+        if (a.local) {
+            sb.append(" Its Google build (").append(a.googleBuild).append(") was installed directly from Google.");
+            sb.append("ok".equals(a.localRecord) ? " Apart from it, the files are a gbOS86 set" : " ⚠ Its record differs from the gbOS86 set it was made from")
+                    .append("signed".equals(a.localBase) ? " signed by gbOS86." : "bad".equals(a.localBase) ? ", but that set's signature does not check out."
+                            : " (its signature was not kept: it was installed by an older updater).");
+            sb.append("ok".equals(a.localGoogle) ? " Every partition of the Google build matches Google's signature."
+                    : "signed".equals(a.localGoogle) ? " Google's signature checks out (\"Full check\" also compares every partition with it)."
+                    : " ⚠ The Google build does not match Google's signature.");
+        } else if ("yes".equals(a.signed)) sb.append(" Its record carries gbOS86's signature.");
+        else if ("bad".equals(a.signed)) sb.append(" ⚠ Its record does not match gbOS86's signature.");
         if ("no".equals(a.modified)) sb.append(" No local changes to its files.");
         else if ("yes".equals(a.modified)) {
             sb.append(" Local changes: ");
@@ -214,6 +231,8 @@ final class Updater {
         String pub;
         /** Why Google's delta was not used this time (shown when Google's full image fails too), or null. */
         String googleDeltaError;
+        /** The laptop keeps its newer Google build, installed straight from Google; only gbOS86's files change. */
+        boolean keepGoogle;
     }
 
     /** The running Googlebook OS version (ro.build.id, e.g. CL3B.260622.276.R4) when it is the Google build the set records. */
@@ -252,6 +271,12 @@ final class Updater {
         }
         d.needsSuper = f.googleBuild != i.googleBuild
                 || (f.googleSuper != null && !i.superSha.isEmpty() && !i.superSha.equals(f.googleSuper.sha256));
+        if (d.needsSuper && f.googleBuild < i.googleBuild && i.local) {
+            // a Google build installed straight from Google: gbOS86's update goes on top of it (stage --keep-google: the laptop
+            // checks the update's patches against the installed build, and keeps it)
+            d.keepGoogle = true;
+            d.needsSuper = false;
+        }
         if (d.needsSuper && f.googleBuild < i.googleBuild) {
             d.kind = Kind.BLOCKED;
             d.message = f.title() + " has an older Google build (" + f.googleBuild + ") than this laptop (" + i.googleBuild
@@ -282,12 +307,14 @@ final class Updater {
                 return d;
             }
         }
-        d.delta = f.asset("delta") != null && f.bases.contains(i.set) && (a == null || !a.known() || !a.set.equals(i.set) || !a.modified());
+        d.delta = f.asset("delta") != null && (f.bases.contains(i.set) || (i.local && f.bases.contains(i.localBase)))
+                && (a == null || !a.known() || !a.set.equals(i.set) || !a.modified());
         d.asset = d.delta ? f.asset("delta") : f.asset("full");
         d.kind = Kind.AVAILABLE;
         d.message = f.title() + " is available (" + Util.size(d.asset.size) + " from GitHub"
                 + (d.needsSuper ? ", plus Google build " + f.googleBuild + " from Google: about " + Util.size(f.googleSuper.bytes * 2)
-                        + " of data" : "") + ").";
+                        + " of data" : "") + ")."
+                + (d.keepGoogle ? " This laptop keeps its Google build " + i.googleBuild + " (installed from Google); the update brings gbOS86's own files." : "");
         return d;
     }
 
@@ -337,10 +364,13 @@ final class Updater {
             }
             if (p != null) p.update("Copying the update to the system partition ...", 0, -1);
             Root.Result r = Root.call(c, "stage", Root.extra("where", "app", "path", "updates/" + f.seq + "/bundle/" + f.name,
-                    "prune_logs", Prefs.pruneLogs(c) ? "1" : null,
+                    "prune_logs", Prefs.pruneLogs(c) ? "1" : null, "keep_google", d.keepGoogle ? "1" : null,
                     "accepted_warning", Prefs.acceptedWarning(c)), body -> { if (p != null) p.update(body, 0, -1); });
             if (d.needsSuper) new File(bundle, "files/super.img").renameTo(superImg);   // keep it for a retry until staged
             if (r.ok) { result = r.body; break; }
+            if (r.body.contains("NEEDS-PORT"))
+                throw new Exception("This gbOS86 update's patches do not fit Google build " + d.fromBuild + ", installed here from Google, "
+                        + "so it was not installed. Wait for a gbOS86 update made for that build (details: gbos/update/port-check.txt).\n" + r.body.trim());
             if (delta && r.body.contains("NEEDS-FILES")) {   // the laptop lacks files the delta does not carry: take the full bundle
                 delta = false;
                 tar.delete();
