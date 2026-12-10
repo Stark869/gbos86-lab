@@ -190,8 +190,9 @@ the next start checks it again like any other file.
 
 `sysupdate.sh google-stage SUPER LAYOUT PROOF` stages a super.img the app built from Google's own delta as a "local" set: Google's
 signature (`gbos/google-ota.pub`, from Google's otacerts) vouches for each partition, the port check for our patches, and the rest of
-the set stays byte for byte the installed signed one. The next start checks it all again before Android runs. Details:
-`docs/google-direct-update-study.md` section 6c, step 4.
+the set stays byte for byte the installed signed one. The next start checks it all again before Android runs. In the app: the
+Googlebook OS card's "Install build N from Google", shown when Google's server offers this build a delta to a newer one that no
+gbOS86 update brings yet. Details: `docs/google-direct-update-study.md` section 6c, steps 4 and 5.
 
 ### Google's delta OTA (about 120 MB instead of 7.7 GB)
 

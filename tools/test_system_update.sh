@@ -552,6 +552,8 @@ lbad "the layout moved a partition" "printf 'system_a 8 8\nvendor_a 0 8\n' > fil
 lbad "a forged manifest is replaced by the computed one" "printf 'gbos86-system-set 1\n' > manifest; printf 'X' | dd of=files/super.img bs=1 seek=100 conv=notrunc 2>/dev/null" "not the one Google signed"
 install_set "$B7"; GS >/dev/null 2>&1; cp "$T/gk2.pub" "$G/google-ota.pub"; python3 -I "$T/gproof.py" "$T/gk2.pem" "$T/gn/super.img" "$LB/google.proof"
 check "local set refused at boot: google-ota.pub swapped on GBOSSYS (not the set's)" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && grep -q 'no Google OTA key' '$G/update/status.txt'"
+check "request: google-stage is a request action, from the app's own folder only" "grep -q '^    google-stage)' '$ROOT/usb/sysupdate.sh' && sed -n '/^    google-stage)/,/;;\$/p' '$ROOT/usb/sysupdate.sh' | grep -q 'the folder must be in the app'"
+check "info: google_pub and layout for the app" "SU info '$G' > '$T/o' && grep -qE '^google_pub=rsa 2048 3 [0-9A-F]{512}\$' '$T/o' && grep -qx 'layout=system_a vendor_a ' '$T/o'"
 install_set "$B1"
 check "google-stage: an installed set without google-ota.pub cannot take Google's update" "! GS >/dev/null 2>&1 && [ -z \"\$(ls '$G/update.inbox' 2>/dev/null)\" ]"
 

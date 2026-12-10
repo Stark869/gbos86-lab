@@ -63,6 +63,10 @@ public class MainActivity extends Activity {
     private static volatile Updater.Info info;
     private static volatile Updater.Audit audit;
     private static volatile Updater.Decision decision;
+    /** Lab: a newer Google build that can be installed straight from Google (Updater.directOffer), or null. */
+    private static volatile Updater.Direct direct;
+    private TextView googleDirectView;
+    private Button googleDirectButton;
     private boolean visible;
     private boolean wasRunning;
 
@@ -217,6 +221,12 @@ public class MainActivity extends Activity {
         googleWatch.setPadding(0, M3.dp(this, 8), 0, 0);
         googleCard.addView(googleWatch);
         showGoogleWatch();
+        // lab: the direct install from Google (a build gbOS86 has not published yet)
+        googleDirectView = M3.bodySmall(this, "");
+        googleDirectView.setTextIsSelectable(true);
+        googleDirectView.setPadding(0, M3.dp(this, 8), 0, 0);
+        googleDirectView.setVisibility(View.GONE);
+        googleCard.addView(googleDirectView);
         LinearLayout googleActions = new LinearLayout(this);
         googleActions.setOrientation(LinearLayout.HORIZONTAL);
         googleActions.setPadding(0, M3.dp(this, 14), 0, 0);
@@ -227,6 +237,12 @@ public class MainActivity extends Activity {
         addMarginEnd(googleCheckButton, 10);
         googleActions.addView(googleInstallButton);
         googleCard.addView(googleActions);
+        googleDirectButton = M3.tonalButton(this, "Install from Google", v -> confirmDirect());
+        googleDirectButton.setVisibility(View.GONE);
+        LinearLayout directActions = new LinearLayout(this);
+        directActions.setPadding(0, M3.dp(this, 10), 0, 0);
+        directActions.addView(googleDirectButton);
+        googleCard.addView(directActions);
 
         // ---------------------------------------------------------------- Card: Bug report (docs/bug-report-plan.md)
         LinearLayout reportCard = M3.card(this, 20);
@@ -430,6 +446,8 @@ public class MainActivity extends Activity {
         installButton.setVisibility(!run && decision != null && decision.kind == Updater.Kind.AVAILABLE && !UpdateService.State.done ? View.VISIBLE : View.GONE);
         googleInstallButton.setVisibility(!run && decision != null && decision.kind == Updater.Kind.AVAILABLE && decision.needsSuper
                 && !UpdateService.State.done ? View.VISIBLE : View.GONE);
+        googleDirectButton.setVisibility(!run && direct != null && !UpdateService.State.done ? View.VISIBLE : View.GONE);
+        googleDirectButton.setEnabled(!busy);
         for (Button b : new Button[] {checkButton, googleCheckButton, auditButton, deepButton, pickButton, cancelButton, reportButton}) b.setEnabled(!busy && !run);
         // the update is being confirmed in this start (sysupdate.sh boot-ok, a minute after boot_completed): look again until it is
         if (decision != null && decision.kind == Updater.Kind.FINISHING && !busy && System.currentTimeMillis() - finishingSince > 15000) {
@@ -507,6 +525,11 @@ public class MainActivity extends Activity {
                     GoogleCheck.run(this, d != null && d.feed != null ? d.feed.googleBuild : 0, true);
                     ui.post(this::showGoogleWatch);
                 }
+                Updater.Decision dd = decision;
+                String[] why = {null};
+                Updater.Direct dr = Updater.directOffer(this, i, dd != null ? dd.feed : null, why);
+                direct = dr;
+                ui.post(() -> showDirect(dr, why[0]));
             } catch (Root.NoService e) {
                 ui.post(() -> {
                     laptopView.setText(e.getMessage());
@@ -547,6 +570,55 @@ public class MainActivity extends Activity {
         long when = GoogleCheck.lastTime(this);
         googleWatch.setText(t.isEmpty() ? "Google's new builds: not checked yet."
                 : "Google's new builds (" + android.text.format.DateUtils.getRelativeTimeSpanString(when) + "): " + t);
+    }
+
+    /** Lab: the direct install's line on the Googlebook OS card. */
+    private void showDirect(Updater.Direct o, String why) {
+        if (o == null && why == null) { googleDirectView.setVisibility(View.GONE); return; }
+        googleDirectView.setVisibility(View.VISIBLE);
+        if (o == null) { googleDirectView.setText("Lab: Google's newer build cannot be installed from Google here: " + why); return; }
+        googleDirectView.setText("Lab: build " + o.to + (o.version.isEmpty() ? "" : " (" + o.version + ")") + (o.patch.isEmpty() ? "" : ", security patch " + o.patch)
+                + " can be installed straight from Google (" + Util.size(o.size) + "), before gbOS86 publishes it. Experimental.");
+        googleDirectButton.setText("Install build " + o.to + " from Google");
+    }
+
+    private void confirmDirect() {
+        final Updater.Direct o = direct;
+        final Updater.Info i = info;
+        if (o == null || i == null || UpdateService.State.running) return;
+        afterAudit(() -> {
+            Updater.Audit a = audit;
+            if (a == null || !a.known() || !"no".equals(a.modified)) {
+                new AlertDialog.Builder(this)
+                        .setTitle("Cannot install from Google")
+                        .setMessage("A direct install keeps every other file of the installed gbOS86 set exactly as it is, and the laptop "
+                                + "checks that at the restart. This laptop's files " + (a == null ? "could not be checked" : !a.known()
+                                ? "have no usable record" : "differ from their record") + ", so it would be refused. Wait for gbOS86's "
+                                + "update with this build, or update with the USB stick.")
+                        .setPositiveButton("OK", null)
+                        .show();
+                return;
+            }
+            android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+            boolean metered = cm != null && cm.isActiveNetworkMetered();
+            String msg = "Lab, experimental. Google released Googlebook OS build " + o.to + (o.version.isEmpty() ? "" : " (" + o.version + ")")
+                    + "; gbOS86 has not published an update with it yet.\n\n"
+                    + "• Download: " + Util.size(o.size) + " from Google (its update for exactly this build, " + o.from + ").\n"
+                    + "• The app applies it to this laptop's system: about 4 GB free on the data partition while it works, about 4 GB "
+                    + "on GBOSSYS, 10 to 30 minutes. Keep the laptop plugged in and awake.\n"
+                    + "• Google's signature is checked for every partition, here and again at the restart. gbOS86's own files stay as "
+                    + "they are.\n"
+                    + "• If Google changed something gbOS86 patches, it stops and nothing is installed: wait for gbOS86's update then.\n"
+                    + "• gbOS86 has not tested this build. If it does not finish starting, the previous system comes back by itself "
+                    + "(with your data as it was, when the data checkpoint is on).\n"
+                    + (metered ? "\n⚠ This network is metered.\n" : "");
+            new AlertDialog.Builder(this)
+                    .setTitle("Install build " + o.to + " from Google?")
+                    .setMessage(msg)
+                    .setPositiveButton("Download and install", (x, y) -> { UpdateService.startDirect(this, o, i); progressView.setText("Starting ..."); })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        });
     }
 
     /** The Googlebook OS card: is a newer Google build published (inside a gbOS86 update), and can it be downloaded from Google? */

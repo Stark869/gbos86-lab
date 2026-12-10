@@ -910,7 +910,9 @@ cmd_info() {
   [ -n "$_ib" ] || _ib=$(su_fp_build "$(sed -n 's/^# build //p' "$G/patched/MANIFEST" 2>/dev/null | head -n 1)")
   echo "google_build=${_ib:-0}"
   [ -n "$(su_local_installed "$G")" ] && echo "local=google" || echo "local=no"
-  [ -f "$G/google-ota.pub" ] && echo "google_key=yes" || echo "google_key=no"
+  # the direct install from Google (lab): Google's key line and the installed partitions, for the app's own early check
+  _gk=$(sed -n '2{/^rsa [0-9]\{3,5\} [0-9]\{1,10\} [0-9A-F]\{256,1024\}$/p}' "$G/google-ota.pub" 2>/dev/null); echo "google_pub=$_gk"
+  echo "layout=$(awk '$1 ~ /^[a-z][a-z0-9_]*_a$/ { printf "%s ", $1 }' "$G/super.layout" 2>/dev/null)"
   _k=$(su_pub_modulus "$G/sysupdate.pub" 2>/dev/null) && echo "pub=$_k" || echo "pub=none"
   _k=$(su_pub_modulus "$G/report.pub" gbos86-report-key 2>/dev/null) && echo "report_pub=$_k" || echo "report_pub=none"
   echo "free_kb=$(su_free_kb "$G")"
@@ -1030,6 +1032,26 @@ cmd_request() {
       chown -R "$_uid:$_uid" "$_real/$_pn.img" "$_real/ota" 2>/dev/null; chmod 600 "$_real/$_pn.img" 2>/dev/null
       [ -d "$_real/ota" ] && chmod -R u+rwX,go-rwx "$_real/ota" 2>/dev/null
       if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | tail -n 3 | respond failed; fi;;
+    google-stage)
+      # the app's direct install from Google (lab): files/<path>/ holds super.img, super.layout and google.proof, made by the app
+      # (Updater.installDirect); google-stage checks them all (Google's signature, each partition, the port check) and stages a
+      # local set. Exit 3 = NEEDS-PORT (the app says so and waits for gbOS86's update)
+      case "/$_rel/" in */../*|*/./*|//) echo "bad path" | respond failed; exit 1;; esac
+      _base=$(realpath "$_ad/files" 2>/dev/null); _real=$(realpath "$_base/$_rel" 2>/dev/null)
+      case "$_real" in "$_base"/?*) ;; *) echo "the folder must be in the app's own files" | respond failed; exit 1;; esac
+      [ -d "$_real" ] && [ ! -L "$_real" ] && [ "$(stat -c %u "$_real")" = "$_uid" ] || { echo "not the app's folder" | respond failed; exit 1; }
+      ( while sleep 1; do [ -f "$W/progress" ] && respond running < "$W/progress"; done ) & _pp=$!
+      _o=$( ( set -- google-stage "$_real/super.img" "$_real/super.layout" "$_real/google.proof" --status "$W/progress"
+              if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" "$@"; else sh "$0" "$@"; fi ) 2>&1); _r=$?
+      kill "$_pp" 2>/dev/null; wait "$_pp" 2>/dev/null
+      su_log "app: google-stage exit $_r: $(echo "$_o" | tail -n 1)"
+      if [ $_r = 0 ]; then
+        mkdir -p "$U"
+        { tail -n 199 "$U/history.txt" 2>/dev/null
+          echo "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) app: $(echo "$_o" | tail -n 1 | cut -c1-200) (direct from Google, not signed by gbOS86)"
+        } > "$U/history.part" && mv -f "$U/history.part" "$U/history.txt"; sync
+        echo "$_o" | tail -n 3 | respond done
+      else echo "$_o" | grep -v '^sysupdate: [a-z]' | tail -n 10 | respond failed; fi;;
     ota-open|ota-close)
       # the Updater app's Google-delta download (Updater.googleDelta): lift BLOCK_OTA's hosts lines while it runs; no input from the app
       _o=$( ( set -- ota-hosts "${_act#ota-}"; if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" "$@"; else sh "$0" "$@"; fi ) 2>&1); _r=$?

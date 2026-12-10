@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -185,8 +186,22 @@ public final class GoogleDeltaTest {
         File runtime = new File(new File(w2, "in"), "ota");
         long t0 = System.currentTimeMillis();
         final String[] last = {""};
+        File lay2 = new File(w2, "super.layout"), proof2 = new File(w2, "google.proof");
         GoogleProof proof = GoogleDelta.buildSuperDirect(pkg, k, names, shellParts(sysupdate, g, rt), new GoogleDelta.Extractor(runtime), w2, out2,
-                (phase, done, total) -> { if (!phase.equals(last[0])) { System.out.println("  " + phase); last[0] = phase; } }, null);
+                lay2, proof2, (phase, done, total) -> { if (!phase.equals(last[0])) { System.out.println("  " + phase); last[0] = phase; } }, null);
+        File pubLayout = new File(lines.getParentFile(), "super.layout");
+        if (pubLayout.isFile())
+            check("direct: the super.layout it writes is the published one", Arrays.equals(Files.readAllBytes(lay2.toPath()), Files.readAllBytes(pubLayout.toPath())),
+                    new String(Files.readAllBytes(lay2.toPath()), StandardCharsets.US_ASCII));
+        check("direct: google.proof is the package's signed proof", GoogleProof.verify(Files.readAllBytes(proof2.toPath()), k).maxTimestamp == proof.maxTimestamp
+                && proof2.length() == GoogleDelta.readProof(pkg, GoogleDelta.readPayload(pkg).offset).length, null);
+        // keep them for the QEMU end-to-end test of google-stage + boot (tools/test_google_stage_qemu.py) when asked
+        String keep = System.getenv("GOOGLE_DIRECT_KEEP");
+        if (keep != null && !keep.isEmpty()) {
+            File kd = new File(keep); kd.mkdirs();
+            Files.copy(lay2.toPath(), new File(kd, "super.layout").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(proof2.toPath(), new File(kd, "google.proof").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
         long secs = (System.currentTimeMillis() - t0) / 1000;
         String sha = Util.sha256Hex(out2, null);
         check("direct: super.img built from Google's signature alone (" + secs + " s, max_timestamp " + proof.maxTimestamp + ")",

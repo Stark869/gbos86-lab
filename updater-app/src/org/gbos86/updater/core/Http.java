@@ -99,10 +99,11 @@ public final class Http {
 
     /**
      * Downloads url to dest (via dest.part, resumed from where an earlier attempt stopped), checks size and sha256, then renames.
-     * A file of the right name, size and hash is kept as it is.
+     * A file of the right name, size and hash is kept as it is. sha256 null: size only, for a file whose content is checked
+     * afterwards by other means (Google's delta: its signed proof and every partition's signed hash, GoogleDelta.buildSuperDirect).
      */
     public static void download(String url, File dest, long size, String sha256, Util.Progress p, Util.Cancel cancel) throws IOException {
-        if (dest.isFile() && dest.length() == size && Util.sha256Hex(dest, cancel).equals(sha256)) return;
+        if (dest.isFile() && dest.length() == size && (sha256 == null || Util.sha256Hex(dest, cancel).equals(sha256))) return;
         File part = new File(dest.getPath() + ".part");
         if (part.length() > size) part.delete();
         try (InputStream in = new ResumingStream(url, part.length(), cancel);
@@ -119,9 +120,9 @@ public final class Http {
             out.getFD().sync();
         }
         if (part.length() != size) throw new IOException("the download ended early (" + part.length() + " of " + size + " bytes)");
-        if (p != null) p.update("checking the download", size, size);
-        String got = Util.sha256Hex(part, cancel);
-        if (!got.equals(sha256)) {
+        if (p != null && sha256 != null) p.update("checking the download", size, size);
+        String got = sha256 == null ? null : Util.sha256Hex(part, cancel);
+        if (got != null && !got.equals(sha256)) {
             part.delete();
             throw new IOException("the download is damaged or not the published file (sha256 " + got.substring(0, 16) + "...): try again");
         }

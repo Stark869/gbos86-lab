@@ -56,6 +56,13 @@ public final class Util {
         return b;
     }
 
+    /** Writes b to f (via f.part, synced, then renamed). */
+    public static void writeFile(File f, byte[] b) throws IOException {
+        File part = new File(f.getPath() + ".part");
+        try (java.io.FileOutputStream o = new java.io.FileOutputStream(part)) { o.write(b); o.getFD().sync(); }
+        if (!part.renameTo(f)) { part.delete(); throw new IOException("cannot write " + f); }
+    }
+
     public static String sha256Hex(File f, Cancel cancel) throws IOException {
         MessageDigest md = sha256();
         byte[] buf = new byte[1 << 20];

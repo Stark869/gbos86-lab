@@ -347,8 +347,19 @@ public final class GoogleDelta {
      */
     public static GoogleProof buildSuperDirect(File pkg, GoogleProof.Key key, List<String> layoutNames, PartSource src, Runner run, File work,
                                                File out, Util.Progress p, Util.Cancel cancel) throws IOException {
+        return buildSuperDirect(pkg, key, layoutNames, src, run, work, out, null, null, p, cancel);
+    }
+
+    /**
+     * The same, and (when not null) writes what the laptop's google-stage needs beside super.img: layoutOut, the new super.layout
+     * ("name start_sector sectors", the installed partitions in their order), and proofOut, Google's signed proof as it is in the
+     * package (payload_metadata.bin). Both are written only after super.img checked out.
+     */
+    public static GoogleProof buildSuperDirect(File pkg, GoogleProof.Key key, List<String> layoutNames, PartSource src, Runner run, File work,
+                                               File out, File layoutOut, File proofOut, Util.Progress p, Util.Cancel cancel) throws IOException {
         Payload pl = readPayload(pkg);
-        GoogleProof proof = GoogleProof.verify(readProof(pkg, pl.offset), key);
+        byte[] raw = readProof(pkg, pl.offset);
+        GoogleProof proof = GoogleProof.verify(raw, key);
         // the signed values only: the unsigned parse above is used for payload.bin's place
         pl.parts.clear();
         for (GoogleProof.Part gp : proof.parts) {
@@ -357,8 +368,22 @@ public final class GoogleDelta {
             if (gp.oldSha256 != null) { pi.oldSize = gp.oldSize; pi.oldSha = gp.oldSha256; }
             pl.parts.put(gp.name, pi);
         }
-        buildSuper(pkg, Target.of(proof, layoutNames), pl, src, run, work, out, p, cancel);
+        Target t = Target.of(proof, layoutNames);
+        buildSuper(pkg, t, pl, src, run, work, out, p, cancel);
+        if (layoutOut != null) Util.writeFile(layoutOut, layout(t.names, t.bytes).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        if (proofOut != null) Util.writeFile(proofOut, raw);
         return proof;
+    }
+
+    /** super.layout for a super.img made by SuperImage.plan(names, sizes): "name start_sector sectors" (512-byte sectors). */
+    public static String layout(String[] names, long[] sizes) throws IOException {
+        SuperImage plan = SuperImage.plan(names, sizes);
+        StringBuilder sb = new StringBuilder();
+        for (SuperImage.Placed pp : plan.parts) {
+            if (pp.offset % 512 != 0 || pp.size % 512 != 0) throw new IOException(pp.name + " is not in whole sectors");
+            sb.append(pp.name).append(' ').append(pp.offset / 512).append(' ').append(pp.size / 512).append('\n');
+        }
+        return sb.toString();
     }
 
     /** payload.bin's header, manifest and metadata signature (= payload_metadata.bin), read from the package at payload.bin's place. */

@@ -22,14 +22,23 @@ public class UpdateService extends Service {
         static volatile String phase = "", message = "";
         static volatile long progress, total;
         static volatile Updater.Decision decision;
+        /** Lab: a direct install from Google instead of a gbOS86 update (Updater.installDirect), with the laptop's info. */
+        static volatile Updater.Direct direct;
+        static volatile Updater.Info info;
         static volatile Util.Cancel cancel;
     }
 
     static final String STOP = "org.gbos86.updater.STOP";
 
-    static void start(Context c, Updater.Decision d) {
+    static void start(Context c, Updater.Decision d) { start(c, d, null, null); }
+
+    static void startDirect(Context c, Updater.Direct o, Updater.Info i) { start(c, null, o, i); }
+
+    private static void start(Context c, Updater.Decision d, Updater.Direct o, Updater.Info i) {
         if (State.running) return;
         State.decision = d;
+        State.direct = o;
+        State.info = i;
         State.done = false;
         State.failed = false;
         State.message = "";
@@ -54,10 +63,13 @@ public class UpdateService extends Service {
         Notifier.channels(this);
         startForeground(Notifier.ID_PROGRESS, progressNote("Starting ...", 0, -1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         final Updater.Decision d = State.decision;
-        if (d == null) { State.running = false; stopSelf(); return START_NOT_STICKY; }
+        final Updater.Direct o = State.direct;
+        final Updater.Info info = State.info;
+        if (d == null && (o == null || info == null)) { State.running = false; stopSelf(); return START_NOT_STICKY; }
+        final String what = d != null ? d.feed.name() : "Googlebook OS build " + o.to;
         new Thread(() -> {
             try {
-                String r = Updater.install(this, d, (ph, done, total) -> {
+                Util.Progress prog = (ph, done, total) -> {
                     State.phase = ph;
                     State.progress = done;
                     State.total = total;
@@ -66,19 +78,20 @@ public class UpdateService extends Service {
                         lastNote = now;
                         getSystemService(NotificationManager.class).notify(Notifier.ID_PROGRESS, progressNote(ph, done, total));
                     }
-                }, State.cancel);
+                };
+                String r = d != null ? Updater.install(this, d, prog, State.cancel) : Updater.installDirect(this, o, info, prog, State.cancel);
                 State.message = r;
                 State.done = true;
-                Notifier.show(this, Notifier.ID_DONE, Notifier.CH_UPDATES, d.feed.name() + " is ready",
+                Notifier.show(this, Notifier.ID_DONE, Notifier.CH_UPDATES, what + " is ready",
                         "Restart the laptop to install it. It is checked again before anything changes.");
             } catch (Util.Cancelled e) {
                 State.message = "Stopped. Tap \"Download and install\" again to continue (the download resumes"
-                        + (d.needsSuper ? "; Google's file starts over" : "") + ").";
+                        + (d != null && d.needsSuper ? "; Google's file starts over" : "") + ").";
                 State.failed = true;
             } catch (Exception e) {
                 State.message = "Failed: " + e.getMessage();
                 State.failed = true;
-                Notifier.show(this, Notifier.ID_DONE, Notifier.CH_UPDATES, d.feed.name() + " failed", String.valueOf(e.getMessage()));
+                Notifier.show(this, Notifier.ID_DONE, Notifier.CH_UPDATES, what + " failed", String.valueOf(e.getMessage()));
             } finally {
                 State.running = false;
                 stopForeground(STOP_FOREGROUND_REMOVE);

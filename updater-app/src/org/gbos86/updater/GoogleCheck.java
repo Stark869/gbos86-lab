@@ -1,6 +1,7 @@
 package org.gbos86.updater;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.util.Log;
 
@@ -99,8 +100,10 @@ final class GoogleCheck {
 
         // 2. Google's update server: what it offers the running build (a delta, usually)
         GoogleWatch.Offer o = null;
+        boolean answered = false;
         try {
             o = GoogleWatch.askUpdateServer(fp, runningTime());
+            answered = true;
         } catch (Exception e) {
             errors.add("update server: " + e.getMessage());
         }
@@ -129,6 +132,19 @@ final class GoogleCheck {
             } else if (to == 0) {
                 found.add("an " + size + "update for this build (its target build could not be read: " + metaError + ")");
             }
+        }
+
+        // the direct install (Updater.directOffer) uses a delta from this build; kept until Google's server answers otherwise
+        if (answered && (o == null || metaError == null)) {
+            SharedPreferences.Editor e = Prefs.get(c).edit();
+            GoogleWatch.Fingerprint pre = o == null ? null : GoogleWatch.Fingerprint.parse(o.pre);
+            if (o != null && o.delta() && pre != null && o.postBuild() > have)
+                e.putString(Updater.OFFER_URL, o.url).putLong(Updater.OFFER_SIZE, o.size).putLong(Updater.OFFER_FROM, pre.build)
+                        .putLong(Updater.OFFER_TO, o.postBuild()).putString(Updater.OFFER_VERSION, o.postVersion()).putString(Updater.OFFER_PATCH, o.patch);
+            else
+                e.remove(Updater.OFFER_URL).remove(Updater.OFFER_SIZE).remove(Updater.OFFER_FROM).remove(Updater.OFFER_TO)
+                        .remove(Updater.OFFER_VERSION).remove(Updater.OFFER_PATCH);
+            e.apply();
         }
 
         Log.i(Updater.TAG, "google watch: running " + have + ", catalog " + (img == null ? "-" : img.build) + ", offer "

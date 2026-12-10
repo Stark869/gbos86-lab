@@ -7,6 +7,7 @@ import android.util.Log;
 import org.gbos86.updater.core.Feed;
 import org.gbos86.updater.core.GoogleDelta;
 import org.gbos86.updater.core.GoogleImage;
+import org.gbos86.updater.core.GoogleProof;
 import org.gbos86.updater.core.Http;
 import org.gbos86.updater.core.Tar;
 import org.gbos86.updater.core.Util;
@@ -28,6 +29,11 @@ final class Updater {
     static final class Info {
         String set = "none", commit = "unknown", superSha = "", pub = "none", reportPub = "none", pending = "none", inbox = "", hook = "", last = "";
         long seq, googleBuild, freeKb = -1, logsKb;
+        /** Lab, the direct install from Google: the installed google-ota.pub's key line ("" = none), super.layout's partitions, and
+         *  whether the installed set was made on this laptop from Google's update. */
+        String googlePub = "";
+        final List<String> layout = new ArrayList<>();
+        boolean local;
         boolean hasKey() { return pub.matches("[0-9A-F]{768}"); }
         boolean hasReportKey() { return reportPub.matches("[0-9A-F]{768}"); }
     }
@@ -50,6 +56,9 @@ final class Updater {
         i.googleBuild = num(m.get("google_build"));
         i.freeKb = m.containsKey("free_kb") ? num(m.get("free_kb")) : -1;
         i.logsKb = num(m.get("logs_kb"));
+        i.googlePub = m.getOrDefault("google_pub", "").trim();
+        for (String n : m.getOrDefault("layout", "").trim().split(" +")) if (n.matches("[a-z][a-z0-9_]*_a")) i.layout.add(n);
+        i.local = "google".equals(m.get("local"));
         return i;
     }
 
@@ -60,6 +69,9 @@ final class Updater {
     /** The modification check: the laptop's files against its system.manifest, and the set's commit against the project's sources. */
     static final class Audit {
         String manifest = "none", source = "unknown", modified = "unknown", commit = "", set = "";
+        /** The installed set was made on this laptop from Google's own update (sysupdate.sh google-stage; lab). */
+        boolean local;
+        long googleBuild;
         int changed, missing, added;
         final List<String> files = new ArrayList<>();
         /** official | unpublished | unknown (not checked: no network, no commit) */
@@ -81,6 +93,8 @@ final class Updater {
         a.modified = m.getOrDefault("modified", "unknown");
         a.commit = m.getOrDefault("commit", "");
         a.set = m.getOrDefault("set", "");
+        a.local = "google".equals(m.get("local"));
+        a.googleBuild = num(m.get("google_build"));
         a.changed = (int) num(m.get("changed"));
         a.missing = (int) num(m.get("missing"));
         a.added = (int) num(m.get("added"));
@@ -119,6 +133,8 @@ final class Updater {
         else if ("unpublished".equals(a.published)) sb.append("Built from commit ").append(c7).append(", which is not in the project's published sources (a local or forked build).");
         else if ("git".equals(a.source)) sb.append("Built from commit ").append(c7).append(" (not checked against GitHub: no connection).");
         else sb.append("Unknown origin (the record names no commit).");
+        if (a.local) sb.append(" Its Google build (").append(a.googleBuild).append(") was installed directly from Google: signed by Google, "
+                + "checked on this laptop; the rest is that gbOS86 set unchanged.");
         if ("no".equals(a.modified)) sb.append(" No local changes to its files.");
         else if ("yes".equals(a.modified)) {
             sb.append(" Local changes: ");
@@ -371,20 +387,8 @@ final class Updater {
             }
             File rt = new File(dir, "ota");
             String rel = "updates/" + f.seq + "/google-delta/in";   // GoogleDelta.buildSuper's work/in, made by it
-            GoogleDelta.PartSource parts = (name, bytes, in) -> {
-                // the root service copies the installed partition into in/ (and, the first time, gbos/installer/ota into in/ota)
-                boolean first = !rt.isDirectory();
-                Root.Result r;
-                try {
-                    r = Root.call(c, "super-part", Root.extra("path", rel, "part", name, "bytes", String.valueOf(bytes),
-                            "runtime", first ? "1" : null), null);
-                } catch (Exception e) {
-                    throw new java.io.IOException(e.getMessage());
-                }
-                if (!r.ok) throw new java.io.IOException("reading the installed " + name + ": " + r.body);
-                if (first && !new File(in, "ota").renameTo(rt)) throw new java.io.IOException("no gbos/installer/ota on this system");
-                return new File(in, name + ".img");
-            };
+            // the root service copies the installed partition into in/ (and, the first time, gbos/installer/ota into in/ota)
+            GoogleDelta.PartSource parts = partSource(c, rel, rt);
             GoogleDelta.buildSuper(pkg, f, parts, new GoogleDelta.Extractor(rt), dir, superImg, p, cancel);
             pkg.delete();
             deleteTree(dir);
@@ -400,6 +404,106 @@ final class Updater {
             deleteTree(dir);
             return false;
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------ lab: straight from Google
+    /** A delta Google's update server offers the installed build (GoogleCheck saves it), usable for a direct install. */
+    static final class Direct {
+        String url, version = "", patch = "";
+        long size, from, to;
+    }
+
+    static final String OFFER_URL = "google_offer_url", OFFER_SIZE = "google_offer_size", OFFER_FROM = "google_offer_from",
+            OFFER_TO = "google_offer_to", OFFER_VERSION = "google_offer_version", OFFER_PATCH = "google_offer_patch";
+
+    /**
+     * The direct install's offer, or null with the reason in why[0] (null when there is simply no newer build from Google): a delta
+     * from exactly the installed build to a newer one, that the gbOS86 feed (f, may be null) does not already bring, on a laptop whose
+     * installed set carries Google's key and no update is waiting.
+     */
+    static Direct directOffer(Context c, Info i, Feed f, String[] why) {
+        SharedPreferences p = Prefs.get(c);
+        Direct d = new Direct();
+        d.url = p.getString(OFFER_URL, "");
+        d.size = p.getLong(OFFER_SIZE, 0);
+        d.from = p.getLong(OFFER_FROM, 0);
+        d.to = p.getLong(OFFER_TO, 0);
+        d.version = p.getString(OFFER_VERSION, "");
+        d.patch = p.getString(OFFER_PATCH, "");
+        if (d.url.isEmpty() || d.to <= i.googleBuild || i.googleBuild <= 0) return null;
+        if (f != null && f.googleBuild >= d.to) return null;   // gbOS86's own update brings it: that path is the tested one
+        if (d.from != i.googleBuild) { why[0] = "Google's update is for build " + d.from + ", this laptop has " + i.googleBuild + "."; return null; }
+        if (d.size <= 0 || d.size > (2L << 30)) { why[0] = "Google's update has no usable size."; return null; }
+        if (i.googlePub.isEmpty()) { why[0] = "This laptop's gbOS86 set has no Google update key (google-ota.pub): it comes with the next gbOS86 update."; return null; }
+        if (i.layout.isEmpty()) { why[0] = "This laptop has no super.layout."; return null; }
+        if (!"none".equals(i.pending) || !i.inbox.isEmpty()) { why[0] = "An update is already waiting for a restart."; return null; }
+        return d;
+    }
+
+    /**
+     * Lab, phase 1 of docs/google-direct-update-study.md: Google's delta from the installed build, applied here to the installed
+     * partitions (GoogleDelta.buildSuperDirect: Google's signed proof and hashes, no gbOS86 feed), then handed to the root service's
+     * google-stage, which checks it all again (and whether gbOS86's patches still fit: NEEDS-PORT) and stages it. Returns its message.
+     */
+    static String installDirect(Context c, Direct o, Info i, Util.Progress p, Util.Cancel cancel) throws Exception {
+        File base = new File(c.getFilesDir(), "google-direct");
+        File[] old = base.listFiles();
+        if (old != null) for (File x : old) if (!x.getName().equals(String.valueOf(o.to))) deleteTree(x);
+        File work = new File(base, String.valueOf(o.to));
+        if (!work.isDirectory() && !work.mkdirs()) throw new Exception("cannot make " + work);
+        if (work.getUsableSpace() < o.size + (64L << 20))
+            throw new Exception("Not enough free space on the data partition for Google's update (" + Util.size(o.size) + ").");
+        GoogleProof.Key key = GoogleProof.parseKey(GoogleProof.KEY_HEADER + "\n" + i.googlePub + "\n");
+        File pkg = new File(work, "google-" + o.from + "-" + o.to + ".zip");
+        boolean lifted = otaHosts(c, true);
+        try {
+            Http.download(o.url, pkg, o.size, null, prefixed(p, "Downloading Google's update: "), cancel);
+        } finally {
+            if (lifted) otaHosts(c, false);
+        }
+        File out = new File(work, "out"), dir = new File(work, "build");
+        deleteTree(out); deleteTree(dir);
+        if (!out.mkdirs() || !dir.mkdirs()) throw new Exception("cannot make " + out);
+        File superImg = new File(out, "super.img");
+        File rt = new File(dir, "ota");
+        try {
+            GoogleDelta.buildSuperDirect(pkg, key, i.layout, partSource(c, "google-direct/" + o.to + "/build/in", rt),
+                    new GoogleDelta.Extractor(rt), dir, superImg, new File(out, "super.layout"), new File(out, "google.proof"),
+                    prefixed(p, "Google build " + o.to + ": "), cancel);
+        } finally {
+            deleteTree(dir);
+        }
+        pkg.delete();
+        if (p != null) p.update("Checking it on the laptop and copying it to the system partition ...", 0, -1);
+        Root.Result r = Root.call(c, "google-stage", Root.extra("path", "google-direct/" + o.to + "/out"), body -> { if (p != null) p.update(body, 0, -1); });
+        if (!r.ok) {
+            if (r.body.contains("NEEDS-PORT")) {
+                deleteTree(base);
+                throw new Exception("Google build " + o.to + " changes something gbOS86 patches, so it needs a gbOS86 update first (nothing "
+                        + "was installed). The details are in gbos/update/port-check.txt.\n" + r.body.trim());
+            }
+            throw new Exception(r.body.trim());
+        }
+        deleteTree(base);   // the copy is on GBOSSYS now
+        return r.body;
+    }
+
+    /** The installed partitions for GoogleDelta, through the root service's super-part (rel: the app's folder they go to, made by
+     *  GoogleDelta as work/in; rt: where gbos/installer/ota goes, the first time). */
+    static GoogleDelta.PartSource partSource(Context c, String rel, File rt) {
+        return (name, bytes, in) -> {
+            boolean first = !rt.isDirectory();
+            Root.Result r;
+            try {
+                r = Root.call(c, "super-part", Root.extra("path", rel, "part", name, "bytes", String.valueOf(bytes),
+                        "runtime", first ? "1" : null), null);
+            } catch (Exception e) {
+                throw new java.io.IOException(e.getMessage());
+            }
+            if (!r.ok) throw new java.io.IOException("reading the installed " + name + ": " + r.body);
+            if (first && !new File(in, "ota").renameTo(rt)) throw new java.io.IOException("no gbos/installer/ota on this system");
+            return new File(in, name + ".img");
+        };
     }
 
     /** Lifts (open) or restores BLOCK_OTA's hosts lines for Google's OTA hosts through the root service. Returns whether it worked. */

@@ -227,8 +227,24 @@ metadata and the gaps, which stage0 does not use (it maps partitions from super.
 (another key, a changed partition, needs a port, an old seq, a partition Google lacks) and at boot (super.img, an extra file,
 MANIFEST, another base, the proof, the layout, a forged manifest, a swapped key, a set without the key).
 
-Next: step 5, the app's button (GoogleDelta.buildSuperDirect, then a `google-stage` request). Not yet on the laptop: the
-installed set needs `google-ota.pub` and `port_anchors.txt`, so the first lab update that ships them comes first.
+**Step 5, the app's button (done 2026-12-10, lab, PC and QEMU-tested).** When Google's update server offers the installed build
+a delta to a newer build that the gbOS86 feed does not bring (GoogleCheck keeps the offer), the Googlebook OS card says so and
+shows "Install build N from Google". After the modification check (a changed system is refused: the local set keeps every
+other file as it is, and boot checks that) and a confirmation, the download service:
+1. downloads Google's delta (BLOCK_OTA lifted only for it);
+2. builds super.img with `GoogleDelta.buildSuperDirect`, which also writes the new super.layout and Google's proof. On the real
+   delta both are byte-identical to the published ones;
+3. asks the root service for `google-stage` (new request action, the app's own folder only). NEEDS-PORT ends with "needs a
+   gbOS86 update first" and nothing installed.
+
+`info` now gives the app `google_pub` and `layout`; the audit text says "installed directly from Google" for a local set.
+
+`tools/test_google_stage_qemu.py` runs it end to end on real data under our kernel, without test shortcuts: an installed 16833189
+set on a FAT32 GBOSSYS, the app's 17068098 super.img, `google-stage`, the boot switch, the commit, info and audit, and a super.img
+changed after staging refused at boot.
+
+Not yet on the laptop: the installed set needs `google-ota.pub` and `port_anchors.txt`, which come with the next lab update.
+Google's server must also offer a newer build than the installed one (today the laptop runs 17068098, the newest).
 
 ## 7. Recommendation
 
