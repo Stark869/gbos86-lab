@@ -143,6 +143,31 @@ fully protected trial is no longer held. QEMU with the shipped kernel:
 On the laptop it starts with the next tried update (lab 75 itself). Look for `hook: data checkpoint:` lines and
 `logs/boot-N/data-checkpoint.txt`.
 
+## 6c. Phase 1 progress
+
+**Step 1, Google's proof (done 2026-12-10, lab, not yet in a published update).** Checked on Google's real
+16833189 → 17068098 delta:
+* the proof is `payload_metadata.bin` (header + manifest + metadata signature; its offset and size are in the zip's
+  `ota-property-files`), 945 KB;
+* the key is otacerts.zip's single certificate (`LapisMPKeys/releasekey`, RSA-2048, e = 3). The signature data is padded to
+  512 bytes, and `unpadded_signature_size` says 256;
+* the metadata signature verifies, and the signed `system` sha256 equals our `lapis/parts/system_a.img`. The signed manifest
+  carries every partition's old and new size and sha256 and `max_timestamp` (downgrade check). That's all phase 1 needs,
+  without our feed's `google_part` lines.
+
+Code:
+* `usb/google-ota.pub` (`tools/google_ota_key.sh`, shipped in our signed set);
+* `sysupdate.sh google-proof` (`su_google_proof`: bc RSA as for our own signature, an awk protobuf reader; about 1 s in busybox);
+* `core/GoogleProof.java`.
+
+`tools/test_google_proof.sh`: 21 cases, and shell and Java must agree on each (good with e = 3, e = 65537/4096, padded,
+two signatures; refused for a wrong key, a changed manifest or signature, bad sizes, version 3, a bad magic, a duplicate or
+bad partition, a short hash, no partitions, no timestamp; unknown fields skipped), plus Google's real proof when it is on
+the PC.
+
+Next: step 2, `GoogleDelta` without the feed (the target hashes from the proof, the pre-state checked against the installed
+partitions' sha256 = the proof's old hashes).
+
 ## 7. Recommendation
 
 1. **Phase 1 first, in the lab:** about 1-2 weeks of work. In order: Google payload signature check (Java + bc), feed-less

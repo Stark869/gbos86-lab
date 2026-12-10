@@ -1656,6 +1656,99 @@ cmd_ota_hosts() { # open|close
   esac
 }
 
+# ---------------------------------------------------------------------------------------------------------------- Google's OTA proof
+# Installing a Google build straight from Google (docs/google-direct-update-study.md, phase 1). The proof is the OTA payload's
+# metadata (payload_metadata.bin, named in the OTA zip's ota-property-files): the "CrAU" v2 header, the DeltaArchiveManifest and its
+# Signatures. Google signs SHA-256(header + manifest) with its OTA key (PKCS#1 v1.5, update_engine's metadata signature), and the
+# manifest names every partition's new size and sha256 (and, for a delta, the old ones). gbos/google-ota.pub holds that key, taken
+# from the system's otacerts.zip by tools/google_ota_key.sh and shipped in our signed set: "gbos86-google-ota-key 1", then
+# "rsa BITS E MODULUS_HEX" (BITS 2048|3072|4096, E 3|65537).
+# su_google_proof PROOF PUBFILE OUTDIR: 0 when one of the proof's signatures is good; writes OUTDIR/parts ("NAME NEW_SIZE NEW_SHA
+# OLD_SIZE OLD_SHA", "- -" for no old one), OUTDIR/max_timestamp, OUTDIR/block_size. SU_ERR says why not.
+su_google_pub() { # FILE -> "BITS E MODULUS" (upper-case hex)
+  [ -f "$1" ] && [ "$(head -n 1 "$1")" = "gbos86-google-ota-key 1" ] || return 1
+  sed -n '2p' "$1" | awk '$1 == "rsa" && NF == 4 && ($2 == 2048 || $2 == 3072 || $2 == 4096) && ($3 == 3 || $3 == 65537) \
+    && length($4) == $2 / 4 && $4 ~ /^[0-9A-Fa-f]+$/ && $4 ~ /^[89A-Fa-f]/ { print $2, $3, toupper($4) }' | grep .
+}
+su_google_proof() {
+  SU_ERR=
+  _k=$(su_google_pub "$2") || { SU_ERR="no Google OTA key (gbos/google-ota.pub)"; return 1; }
+  set -- "$1" "$2" "$3" $_k
+  _z=$(su_size "$1"); [ -n "$_z" ] && [ "$_z" -ge 24 ] && [ "$_z" -le 67108864 ] || { SU_ERR="the proof is missing or has a bad size"; return 1; }
+  _hd=$(od -An -v -tx1 -N24 "$1" | tr -d ' \n')
+  [ "${_hd%"${_hd#????????}"}" = 43724155 ] || { SU_ERR="not an OTA payload (no CrAU)"; return 1; }
+  _v=$(printf '%d' "0x$(echo "$_hd" | cut -c9-24)"); _ms=$(printf '%d' "0x$(echo "$_hd" | cut -c25-40)"); _ss=$(printf '%d' "0x$(echo "$_hd" | cut -c41-48)")
+  [ "$_v" = 2 ] || { SU_ERR="OTA payload version $_v (only 2 is known)"; return 1; }
+  [ "$_ms" -gt 0 ] && [ "$_ss" -gt 0 ] && [ $((24 + _ms + _ss)) = "$_z" ] || { SU_ERR="the proof's sizes do not add up (manifest $_ms, signature $_ss, file $_z)"; return 1; }
+  _h=$(head -c $((24 + _ms)) "$1" | sha256sum | cut -c1-64 | tr a-f A-F)
+  # the Signatures message: each signature's data (field 2), cut to unpadded_signature_size (field 3; update_engine pads the data)
+  _sigs=$(tail -c "$_ss" "$1" | od -An -v -tu1 | awk -v want=$(($4 / 8)) '
+    function vi(   v, m, c) { v = 0; m = 1; do { c = b[p++]; v += (c % 128) * m; m *= 128 } while (c >= 128 && p <= n); return v }
+    { for (i = 1; i <= NF; i++) b[++n] = $i }
+    END { p = 1
+      while (p <= n) { t = vi(); if (t != 10) exit; l = vi(); e = p + l; d = ""; u = 0
+        while (p < e) { t = vi()
+          if (t == 18) { l2 = vi(); d = ""; for (j = 0; j < l2; j++) d = d sprintf("%02X", b[p++]) }
+          else if (t == 29) { u = b[p] + 256 * b[p + 1] + 65536 * b[p + 2] + 16777216 * b[p + 3]; p += 4 }
+          else if (t == 8) vi()
+          else exit }
+        if (u == 0) u = length(d) / 2
+        if (u == want && length(d) >= 2 * u) print substr(d, 1, 2 * u) }
+    }')
+  [ -n "$_sigs" ] || { SU_ERR="the proof has no $4-bit signature"; return 1; }
+  _ok=
+  for _s in $_sigs; do
+    _m=$(printf 'obase=16\nibase=16\nn=%s\ns=%s\nibase=A\nif (s >= n) { -1 } else { r=1; b=s; e=%s; while (e > 0) { if (e %% 2 == 1) { r=(r*b) %% n }; b=(b*b) %% n; e=e/2 }; r }\n' "$6" "$_s" "$5" \
+      | BC_LINE_LENGTH=0 bc 2>/dev/null | tr -d '\\\n')
+    case "$_m" in ''|-*) continue;; esac
+    _m=$(echo "$_m" | awk -v w=$(($4 / 4)) '{ s = $0; while (length(s) < w) s = "0" s; print s }')
+    _e=$(awk -v h="$_h" -v w=$(($4 / 8)) 'BEGIN { s = "0001"; for (i = 0; i < w - 54; i++) s = s "FF"; print s "00" "3031300D060960864801650304020105000420" h }')
+    [ "$_m" = "$_e" ] && { _ok=1; break; }
+  done
+  [ -n "$_ok" ] || { SU_ERR="bad signature: the proof was not signed with Google's OTA key, or it was changed"; return 1; }
+  # the manifest: block_size (3), partitions (13: name 1, old_partition_info 6, new_partition_info 7; info: size 1, hash 2), max_timestamp (14)
+  mkdir -p "$3" && rm -f "$3/parts" "$3/block_size" "$3/max_timestamp" && head -c $((24 + _ms)) "$1" | tail -c "$_ms" | od -An -v -tu1 > "$3/manifest.u8" \
+    || { SU_ERR="cannot read the proof"; return 1; }
+  awk -v f="$3/manifest.u8" -v out="$3" -v n="$_ms" '
+    function nb(   l) { while (q > nf) { if ((getline l < f) <= 0) bad("cut off"); nf = split(l, a, " "); q = 1 }; pos++; return a[q++] + 0 }
+    function vi(   v, m, c) { v = 0; m = 1; do { c = nb(); v += (c % 128) * m; m *= 128 } while (c >= 128); return v }
+    function skip(l) { while (l-- > 0) nb() }
+    function skipf(t,   w) { w = t % 8; if (w == 0) vi(); else if (w == 2) skip(vi()); else if (w == 5) skip(4); else if (w == 1) skip(8); else bad("wire type " w) }
+    function info(e,   t, sz, h, l, j) { sz = "-"; h = "-"
+      while (pos < e) { t = vi(); if (t == 8) sz = vi(); else if (t == 18) { l = vi(); h = ""; for (j = 0; j < l; j++) h = h sprintf("%02x", nb()) } else skipf(t) }
+      return sz " " h }
+    function bad(m) { print "proof manifest: " m > "/dev/stderr"; exit 1 }
+    BEGIN { q = 1; nf = 0; pos = 0
+      while (pos < n) {
+        t = vi()
+        if (t == 24) bs = vi()
+        else if (t == 112) mt = vi()
+        else if (t == 106) { l = vi(); e = pos + l; nm = ""; ni = "- -"; oi = "- -"
+          while (pos < e) { t2 = vi()
+            if (t2 == 10) { l = vi(); for (j = 0; j < l; j++) nm = nm sprintf("%c", nb()) }
+            else if (t2 == 50) { l = vi(); oi = info(pos + l) }
+            else if (t2 == 58) { l = vi(); ni = info(pos + l) }
+            else skipf(t2) }
+          split(ni, x, " "); if (pos != e || nm !~ /^[a-z0-9_]+$/ || x[1] !~ /^[0-9]+$/ || x[2] !~ /^[0-9a-f]+$/ || length(x[2]) != 64 || (nm in seen)) bad("bad partition entry " nm)
+          seen[nm] = 1; print nm, ni, oi > (out "/parts") }
+        else skipf(t)
+      }
+      if (pos != n || bs == "" || mt == "") bad("no block_size or max_timestamp")
+      print bs > (out "/block_size"); print mt > (out "/max_timestamp")
+    }' || { rm -f "$3/manifest.u8"; SU_ERR="the proof's manifest cannot be read"; return 1; }
+  rm -f "$3/manifest.u8"
+  [ -s "$3/parts" ] || { SU_ERR="the proof names no partitions"; return 1; }
+  return 0
+}
+cmd_google_proof() { # PROOF [--pub FILE] [--out DIR]: check a Google OTA proof, print its partitions
+  _p=$1; shift; _pub=$(dirname "$0")/google-ota.pub; _o=
+  while [ $# -gt 0 ]; do case $1 in --pub) _pub=$2; shift 2;; --out) _o=$2; shift 2;; *) su_die "google-proof: unknown option $1";; esac; done
+  [ -n "$_o" ] || _o=$W/gp
+  su_google_proof "$_p" "$_pub" "$_o" || su_die "$SU_ERR"
+  echo "Google OTA proof OK: max_timestamp $(cat "$_o/max_timestamp"), block size $(cat "$_o/block_size")"
+  cat "$_o/parts"
+}
+
 # ---------------------------------------------------------------------------------------------------------------- main
 _cmd=${1:-}; [ $# -gt 0 ] && shift
 case "$_cmd" in stage|cancel|boot-ok|cfg-write|cfg-restore) su_stick_rw "$_cmd" "$@";; esac
@@ -1681,5 +1774,6 @@ case "$_cmd" in
   cfg-restore) cmd_cfg_restore "$@";;
   super-part) [ $# -ge 4 ] || su_die "usage: super-part G NAME BYTES OUT [RUNTIME_OUT]"; cmd_super_part "$@";;
   ota-hosts) [ $# -ge 1 ] || su_die "usage: ota-hosts open|close"; cmd_ota_hosts "$@";;
+  google-proof) [ $# -ge 1 ] || su_die "usage: google-proof PROOF [--pub FILE] [--out DIR]"; su_tmp; cmd_google_proof "$@";;
   *) echo "usage: sh sysupdate.sh {stage BUNDLE|cancel|status|verify BUNDLE} (see the top of this file and docs/system-update.md)" >&2; exit 2;;
 esac
