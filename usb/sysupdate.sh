@@ -585,7 +585,7 @@ su_activate() { # the bundle is in $ST
 }
 su_state_clear() {
   rm -f "$U/state" "$U/state.part" "$U/plan" "$U/plan.part" "$U/engine.sh" "$U/kernel.prev" "$U/kernel.prev.part" "$U/boot-ok" "$U/android-started" \
-    "$U/rollback-request" "$U/staged.name"
+    "$U/rollback-request" "$U/staged.name" "$U/data-protected"
   rm -rf "$PREV" "$U/p"; sync
 }
 
@@ -597,6 +597,8 @@ su_commit() {
   su_log "committed set $_s"
 }
 su_rollback() { # REASON
+  # /data checkpoint (usb/data_checkpoint.sh): hook.sh undoes the try's /data changes after this, before /data is mounted
+  [ -f "$U/data-checkpoint" ] && { echo restore > "$U/data-action.part" && mv -f "$U/data-action.part" "$U/data-action"; sync; }
   su_state_set phase rollingback
   su_tty "$1: going back to the previous system ..."
   su_undo_plan || su_log "rollback: some steps failed ($SU_ERR)"
@@ -628,19 +630,24 @@ su_fat_mounted_dirty() { # did this boot's kernel log "Volume was not properly u
   _fd=${SU_DEV##*/}; [ -n "$_fd" ] || return 1
   ${SU_DMESG:-dmesg} 2>/dev/null | grep -qF "FAT-fs ($_fd): Volume was not properly unmounted"
 }
+su_data_protected() { # did every tried boot run with a /data checkpoint (update/data-protected, usb/data_checkpoint.sh)?
+  _bs=$(su_st boots); [ -n "$(echo $_bs)" ] || return 1
+  for _b in $_bs; do grep -qx "$_b" "$U/data-protected" 2>/dev/null || return 1; done
+  return 0
+}
 su_trying() {
   if su_booted_ok; then su_commit; return 0; fi
   _tries=$(su_st tries); _tries=${_tries:-0}
   _go=$(su_st google_old); _gn=$(su_st google_new)
   if [ -f "$U/rollback-request" ]; then su_rollback "rollback asked for (update/rollback-request)"; return 0; fi
   if [ "$_tries" -ge "$MAXTRIES" ]; then
-    if [ "$_go" != "$_gn" ] && [ -f "$U/android-started" ]; then
+    if [ "$_go" != "$_gn" ] && [ -f "$U/android-started" ] && ! su_data_protected; then
       [ "$(su_st held)" = 1 ] || su_status "the new set failed to finish booting $_tries times. Not rolled back on its own: it has a new Google build and Android already ran it, so /data may be upgraded and the old build may not start with it. Use the stick's menu 1, or create gbos/update/rollback-request to go back anyway."
       su_state_set held 1
       su_tty "the update failed to boot $_tries times; see gbos/update/status.txt (stick menu 1, or gbos/update/rollback-request)"
       return 0
     fi
-    su_rollback "the new set failed to finish booting $_tries times"
+    su_rollback "the new set failed to finish booting $_tries times$( [ "$_go" != "$_gn" ] && [ -f "$U/android-started" ] && echo " (/data was checkpointed on every try: it goes back too)")"
     return 0
   fi
   su_state_set tries $((_tries + 1))
@@ -1107,6 +1114,15 @@ cmd_install_app() {
 
 # init, at boot_completed, only while an update is being tried (hook.sh adds the service then): wait a minute so a crash loop right
 # after boot does not count as success, then record the set id.
+# The tried set is confirmed: keep this try's /data (usb/data_checkpoint.sh): dm-bow state 2 puts the live block 0 back and passes
+# through from now on. If this fails, the next start's hook.sh keeps the data the same way (gbos-bowrestore commit).
+su_data_commit() {
+  for _b in ${SU_SYSFS:-/sys}/block/dm-*; do
+    [ "$(cat "$_b/dm/name" 2>/dev/null)" = gbos-data ] || continue
+    [ "$(cat "$_b/bow/state" 2>/dev/null)" = 1 ] || continue
+    if echo 2 > "$_b/bow/state" 2>/dev/null; then su_log "data checkpoint committed (${_b##*/})"; else su_log "data checkpoint: commit FAILED (${_b##*/}); the next start keeps the data"; fi
+  done
+}
 cmd_boot_ok() {
   su_gbos "${1:-}"
   [ -f "$U/state" ] || exit 0
@@ -1115,6 +1131,7 @@ cmd_boot_ok() {
   [ -n "$SU_TEST" ] || [ "$(getprop sys.boot_completed 2>/dev/null)" = 1 ] || exit 0
   su_rw_check "$G"
   echo "$_s" > "$U/boot-ok.part" && sync && mv -f "$U/boot-ok.part" "$U/boot-ok" && sync
+  su_data_commit
   # One restart is enough: the tried set reached boot_completed, so commit it now instead of at the next start. A failed tried boot
   # never gets here (no boot-ok), so the next start still rolls back. If this is cut short, phase=committing / boot-ok make the next
   # start's stage0 finish the commit. A set held after failed tries (new Google build) commits the same way once it does start.

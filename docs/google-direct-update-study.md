@@ -132,6 +132,17 @@ partitions and the lab key) must be on.
 * **Test path:** QEMU with our kernel (`kernel/isa_emu_test/run_qemu.py`) and a scratch ext4 image. Write, fail the try,
   restore, compare hashes. Then the laptop, after a backup of GBOS_DATA.
 
+**Status 2026-12-10: option B is built (lab).** `usb/data_checkpoint.sh` (hook.sh), `tools/gbos_bowrestore.c` →
+`usb/installer/bin/gbos-bowrestore`, and in sysupdate.sh: `su_rollback` writes `data-action`, `boot-ok` commits live, and a
+fully protected trial is no longer held. QEMU with the shipped kernel:
+* `tools/test_bow_checkpoint.py`: restore, a cut restore, commit by the tool, commit by state 2, a corrupt log rolled forward,
+  and a 4K-sector disk;
+* `tools/test_data_checkpoint.py`: rollback, a failed try retried, confirmed by boot-ok, a plain mount in between (kept, not
+  restored), and low space.
+
+On the laptop it starts with the next tried update (lab 75 itself). Look for `hook: data checkpoint:` lines and
+`logs/boot-N/data-checkpoint.txt`.
+
 ## 7. Recommendation
 
 1. **Phase 1 first, in the lab:** about 1-2 weeks of work. In order: Google payload signature check (Java + bc), feed-less

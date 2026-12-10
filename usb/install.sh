@@ -149,6 +149,8 @@ FILES="super.img super.layout hook.sh stick_fat.sh optimize.sh aidiag.sh native_
 [ -f "$G/gbos86-updater.apk" ] && FILES="$FILES gbos86-updater.apk"
 # The tagged gbos.cfg the Updater app's boot options read (deploy_stick.sh / make_gbos86_image.sh put it on the stick; sets carry it).
 [ -f "$G/gbos.cfg.default" ] && FILES="$FILES gbos.cfg.default"
+# The /data checkpoint while an update is tried (hook.sh, DATA_CHECKPOINT; its tool is installer/bin/gbos-bowrestore).
+[ -f "$G/data_checkpoint.sh" ] && FILES="$FILES data_checkpoint.sh"
 DIRS="firmware patched audio installer kmod modules surface ksu"
 # Optional, used at boot when present: sensors/, camera/ (calibration extracted from the Windows tuning files,
 # stick only, never in git: read by installer/bin/ipu6-camera-bridge.sh), thermal/ (hook.sh's Latitude 7320

@@ -284,6 +284,16 @@ touch "$G/update/rollback-request"
 check "rollback-request rolls it back anyway" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$S1\" ]"
 install_set "$B1"; inbox "$Bg"; boot >/dev/null; boot >/dev/null; boot >/dev/null
 check "new Google build that failed before Android ran: rolled back" "[ \$(boot) = 0 ] && [ \"\$(snap)\" = \"\$S1\" ]"
+# --- the same with a /data checkpoint on every tried boot (usb/data_checkpoint.sh): rolled back, and hook.sh is told to undo /data
+install_set "$B1"; inbox "$Bg"; boot >/dev/null; echo "nvme0n1p6 2048 4096 $(st set) $(st boots) 1.1" > "$G/update/data-checkpoint"
+for i in 1 2 3; do echo "$(st set)" > "$G/update/android-started"; for b in $(st boots); do echo "$b"; done > "$G/update/data-protected"; boot >/dev/null; done
+check "new Google build + Android ran, /data checkpointed on every try: rolled back, data-action=restore" "[ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$S1\" ] && [ \"\$(cat '$G/update/data-action')\" = restore ] && [ ! -f '$G/update/data-protected' ] && grep -q 'it goes back too' '$G/update/status.txt'"
+rm -f "$G/update/data-checkpoint" "$G/update/data-action"
+install_set "$B1"; inbox "$Bg"; boot >/dev/null
+for i in 1 2 3; do echo "$(st set)" > "$G/update/android-started"; for b in $(st boots | cut -d' ' -f1,3-); do echo "$b"; done > "$G/update/data-protected"; boot >/dev/null; done
+check "one tried boot without a checkpoint: still held" "[ \"\$(st held)\" = 1 ] && [ \"\$(st phase)\" = trying ]"
+touch "$G/update/rollback-request"; boot >/dev/null
+check "a rollback without a checkpoint record writes no data-action" "[ ! -f '$G/update/data-action' ] && [ ! -f '$G/update/state' ]"
 
 # --- several bundles in the inbox, interrupted copies
 install_set "$B1"; inbox "$B0"; inbox "$B2"; mkdir -p "$G/update.inbox/gbos86-update-999999999999-x.part"

@@ -347,7 +347,8 @@ Any refusal leaves everything as it was and boots the current system.
   After a rollback the folder is kept.
 * **Rollback** after `SYSUPDATE_ATTEMPTS` tries without success: the journal is undone, the old kernel is written back the same
   safe way and the laptop restarts. With a new Google build that Android already ran (`hook.sh` writes `update/android-started`), it
-  is held instead (see above) until the user asks with `update/rollback-request`.
+  is held instead (see above) until the user asks with `update/rollback-request`, unless every tried start ran with a `/data`
+  checkpoint (lab, see Limits): then it is rolled back, and `/data` with it.
 
 ### The stick's menu 1
 
@@ -419,8 +420,12 @@ update's state, backups and kernel copy, and copies the stick's `system.manifest
   needs efivarfs and `efibootmgr` on every laptop. Kernels are tested in QEMU (`kernel/isa_emu_test/run_qemu.py`) before they ship.
 * The messages go to `tty1`. A kernel that unbinds fbcon for a quiet console would hide them; the logs (`kmsg.log`, `status.txt`) still
   have them.
-* Rolling back a new Google build after Android has run it needs a way to undo `/data` (Android's userdata checkpoint with dm-bow),
-  which gbOS86 does not have.
+* Rolling back a new Google build after Android has run it needs a way to undo `/data`. **Lab (2026-12-10):** `usb/data_checkpoint.sh`
+  runs `/data` on a dm-bow checkpoint during every tried start (gbos.cfg `DATA_CHECKPOINT`, at least `DATA_CHECKPOINT_MIN_MB` free,
+  disks with 512-byte sectors only). `boot-ok` keeps it, a rollback or a failed try undoes it before `/data` is mounted
+  (`installer/bin/gbos-bowrestore`, `tools/gbos_bowrestore.c`). A set with a new Google build whose tried starts were all
+  checkpointed (`update/data-protected`) is then rolled back instead of held. Tested in QEMU with the shipped kernel
+  (`tools/test_bow_checkpoint.py`, `tools/test_data_checkpoint.py`), not yet on the laptop.
 * A top-level folder that a new set no longer mentions is left on GBOSSYS (that is what keeps `camera/`). To really remove one, use menu 1.
 * Not yet tried on the laptop: every case above runs in `tools/test_system_update.sh` (116 checks) against a fake GBOSSYS and EFI
   folder with the stick's busybox, and the app's core in `tools/test_updater_core.sh`. The loop mounts, the EFI partition lookup, the

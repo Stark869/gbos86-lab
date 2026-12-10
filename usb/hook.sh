@@ -40,6 +40,14 @@ else
   log "hook: fat: gbos/stick_fat.sh missing: no FAT check, no read-only remount at shutdown"
 fi
 
+# /data checkpoint while a system update is tried (usb/data_checkpoint.sh, gbos.cfg DATA_CHECKPOINT): first settle a checkpoint an earlier
+# start left on GBOS_DATA (undo it after a rollback or a failed try, else keep it), which must come before stage0's fsck of GBOS_DATA
+# (after this hook); then, on a tried start, wrap stage0's /data mount so /data runs on a dm-bow device until sysupdate.sh boot-ok.
+if [ "$FROM" = nvme ] && [ -f $G/data_checkpoint.sh ] && . $G/data_checkpoint.sh; then
+  gbos_dcp_settle
+  gbos_dcp_arm
+fi
+
 # Library patches. patched/MANIFEST (written by tools/port_build.py) has one line per patch: kind, the path in the Android root
 # (/new/...), the sha256 of the exact original the patch was made from, and the patched file (relative to gbos/). A patch is
 # bound only over a file with that hash, so a new Google build never gets a stale patch: the line says "NOT patched" and shows
