@@ -95,7 +95,7 @@ gbos_dcp_find_dm() { # NAME -> sysfs dir of the dm device with that name
 
 gbos_dcp_dmctl() { # dmctl (stage0_init.sh) needs /dev, /proc, /sys in the Android root, as stage0 does for super
   command mount --bind /dev /new/dev && command mount --bind /proc /new/proc && command mount --bind /sys /new/sys
-  dmctl "$@" >/dev/null 2>&1; _dr=$?
+  GBOS_DCP_OUT=$(dmctl "$@" 2>&1); _dr=$?
   umount /new/sys 2>/dev/null; umount /new/proc 2>/dev/null; umount /new/dev 2>/dev/null
   return $_dr
 }
@@ -106,7 +106,9 @@ gbos_dcp_start() { # OPTS DEV: mount DEV on /new/data through a bow device and s
   _lbs=$(cat "$GBOS_DCP_SYS/block/$_disk/queue/logical_block_size" 2>/dev/null)
   [ -n "$_s" ] && [ -n "$_z" ] || { gbos_dcp_log "$2: no partition start/size in sysfs: this try runs without one"; return 1; }
   [ "$_lbs" = 512 ] || { gbos_dcp_log "$2 has ${_lbs:-unknown}-byte sectors (only 512 is supported yet): this try runs without one"; return 1; }
-  gbos_dcp_dmctl create gbos-data bow "$2" || { gbos_dcp_log "dmctl create gbos-data bow $2 failed: this try runs without one"; return 1; }
+  # Android's dmctl: create NAME TARGET START_SECTOR NUM_SECTORS ARGS (lab 75 left out "0 SIZE" and was refused)
+  gbos_dcp_dmctl create gbos-data bow 0 "$_z" "$2" \
+    || { gbos_dcp_log "dmctl create gbos-data bow 0 $_z $2 failed: $(echo "$GBOS_DCP_OUT" | tail -n 2 | tr '\n' ' '): this try runs without one"; return 1; }
   _b=$(gbos_dcp_find_dm gbos-data) || { gbos_dcp_log "no dm device gbos-data after dmctl"; gbos_dcp_dmctl delete gbos-data; return 1; }
   _node=$GBOS_DCP_DEVDIR/block/${_b##*/}; _mm=$(cat "$_b/dev")
   mkdir -p "$GBOS_DCP_DEVDIR/block"; [ -b "$_node" ] || mknod -m 600 "$_node" b "${_mm%%:*}" "${_mm##*:}"

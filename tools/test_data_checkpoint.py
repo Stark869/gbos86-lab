@@ -7,7 +7,9 @@ against the real kernel in QEMU, over several starts that share one disk.
 Disk 1 is a partitioned NVMe disk whose partition 1 is GBOS_DATA (ext4 made here). Disk 2 holds the GBOSSYS side (update/, the
 tool, data_checkpoint.sh) so the records survive from one start to the next. Each start runs what stage0 runs: hook.sh's two calls
 (gbos_dcp_settle, gbos_dcp_arm), then stage0_init.sh's own `mount -t ext4 -o noatime,nosuid,nodev $DATA /new/data`. dmctl is
-replaced by a DM-ioctl helper (Android's dmctl needs bionic), everything else is the shipped code.
+Google's own: system_a.img (default lapis/parts of the main checkout, never in git) is a third disk mounted at /new and dmctl is
+stage0_init.sh's dmctl() line, as on the laptop (lab 75 failed there on dmctl's argument form, which a stand-in had accepted).
+Without the image (--system none) a strict stand-in checks Android's grammar instead. Everything else is the shipped code.
 Scenarios: rollback (C = A), a failed try retried then rolled back (C = A), confirmed by boot-ok (su_data_commit: C = B, no log
 left), a plain mount in between (an older set): the next start keeps the data instead of restoring, and too little free space
 (no checkpoint, no record). e2fsck -fn of the data partition after each scenario.
@@ -27,14 +29,23 @@ mount -t proc p /proc; mount -t sysfs s /sys; mdev -s
 arg() { sed -n "s/.*$1=\([A-Za-z0-9_]*\).*/\1/p" /proc/cmdline; }
 STEP=$(arg dcstep)
 # the two disks by serial (the kernel may number them either way)
-for i in $(seq 1 100); do mdev -s; ls /dev/nvme?n1p1 >/dev/null 2>&1 && [ $(ls /sys/class/nvme | wc -l) = 2 ] && break; sleep 0.1; done
-for c in /sys/class/nvme/nvme*; do case $(cat $c/serial) in DATA*) DD=${c##*/}n1;; GBOS*) GD=${c##*/}n1;; esac; done
+NC=$(arg dcdisks)
+for i in $(seq 1 100); do mdev -s; ls /dev/nvme?n1p1 >/dev/null 2>&1 && [ $(ls /sys/class/nvme | wc -l) = $NC ] && break; sleep 0.1; done
+for c in /sys/class/nvme/nvme*; do case $(cat $c/serial) in DATA*) DD=${c##*/}n1;; GBOS*) GD=${c##*/}n1;; SYS*) SD=${c##*/}n1;; esac; done
 DATA=/dev/${DD}p1; echo "DC_DISKS data=$DATA gbos=/dev/$GD"
 mount -t ext4 /dev/$GD /g || { echo "DC_ERROR g"; poweroff -f; }
 G=/g/gbos; L=/g/logs; mkdir -p $L $G/update; FROM=nvme; N=$(arg dcboot)
 log() { echo "LOG $*"; }
-mkdir -p /dev/mapper; [ -c /dev/mapper/control ] || mknod /dev/mapper/control c 10 236
-dmctl() { case $1 in create) /dmcreate "$2" "$4" $(cat /sys/class/block/${4##*/}/size);; delete) /dmcreate "$2" --delete;; esac; }
+mkdir -p /dev/mapper; [ -c /dev/mapper/control ] || mknod /dev/mapper/control c 10 236; [ -c /dev/device-mapper ] || mknod -m 600 /dev/device-mapper c 10 236
+if [ -n "$SD" ]; then
+  mount -t erofs -o ro /dev/$SD /new || { echo "DC_ERROR system_a"; poweroff -f; }
+  @STAGE0_DMCTL@
+  echo "DC_DMCTL google"
+else # Android's grammar: create NAME [-ro] TYPE START NUM ARGS... / delete NAME
+  dmctl() { case "$1 $3 $4" in "create bow 0") [ "$5" = "$(cat /sys/class/block/${6##*/}/size)" ] && [ $# = 6 ] && /dmcreate "$2" "$6" "$5";;
+            "delete "*) [ $# = 2 ] && /dmcreate "$2" --delete;; *) echo "Expected <target_type> <start_sector> <num_sectors>" >&2; return 1;; esac; }
+  echo "DC_DMCTL stand-in"
+fi
 DATA_CHECKPOINT_MIN_MB=$(arg dcmin)
 man() { (cd /new/data && find . -path ./lost+found -prune -o -type f -print | sort | xargs sha256sum | sha256sum | cut -c1-64); }
 work() { # the try's writes
@@ -72,6 +83,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--kernel', default=str(ROOT / 'usb' / 'out' / 'BOOTX64.EFI'))
     ap.add_argument('--busybox', default='/home/david/gbos-x86/build/gbossys12/files/busybox')
+    main_co = pathlib.Path(subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                          capture_output=True, text=True).stdout.strip() or ROOT / '.git').parent
+    ap.add_argument('--system', default=str(main_co / 'lapis' / 'parts' / 'system_a.img'), help="Google's system_a.img, or none")
     a = ap.parse_args()
     os.environ['PATH'] += ':/usr/sbin:/sbin'
     W = pathlib.Path(tempfile.mkdtemp())
@@ -84,6 +98,11 @@ def main():
                  ('bin/busybox', pathlib.Path(a.busybox).read_bytes(), 0o100755, 0, 0),
                  ('gbos-bowrestore', (W / 'bowrestore').read_bytes(), 0o100755, 0, 0),
                  ('dmcreate', (W / 'dmcreate').read_bytes(), 0o100755, 0, 0), ('init', INIT.encode(), 0o100755, 0, 0)]
+        dl = [l for l in (ROOT / 'usb' / 'stage0_init.sh').read_text().splitlines() if l.startswith('dmctl() {')]
+        assert len(dl) == 1, 'stage0_init.sh: no single dmctl() line'
+        sysimg = pathlib.Path(a.system) if a.system != 'none' and os.path.exists(a.system) else None
+        print('dmctl: %s' % ("Google's (%s)" % sysimg if sysimg else 'strict stand-in (no system_a.img)'))
+        files[-1] = ('init', INIT.replace('@STAGE0_DMCTL@', dl[0]).encode(), 0o100755, 0, 0)
         (W / 'rd.cpio').write_bytes(tbc.cpio(files))
         shutil.copy(a.kernel, W / 'kernel.efi')
 
@@ -117,12 +136,17 @@ def main():
             subprocess.run(['debugfs', '-w', '-f', '-', str(g)], input='\n'.join(cmds) + '\n', text=True, capture_output=True)
             def q(p):
                 return '/q/' + os.path.basename(p)
-            cmd = ['docker', 'run', '--rm', '--network', 'none', '-v', '%s:/q' % W, 'gbos-qemu', 'qemu-system-x86_64', '-machine', 'q35',
+            sysargs, vols = [], ['-v', '%s:/q' % W]
+            if sysimg:
+                vols += ['-v', '%s:/s:ro' % sysimg.parent]
+                sysargs = ['-drive', 'file=/s/%s,if=none,id=d2,format=raw,readonly=on' % sysimg.name, '-device', 'nvme,drive=d2,serial=SYS']
+            cmd = ['docker', 'run', '--rm', '--network', 'none'] + vols + ['gbos-qemu', 'qemu-system-x86_64', '-machine', 'q35',
                    '-cpu', 'max', '-m', '1024', '-smp', '2', '-nographic', '-no-reboot', '-nic', 'none', '-kernel', q(W / 'kernel.efi'),
                    '-initrd', q(W / 'rd.cpio'),
                    '-drive', 'file=%s,if=none,id=d0,format=raw,cache=unsafe' % q(data), '-device', 'nvme,drive=d0,serial=DATA',
-                   '-drive', 'file=%s,if=none,id=d1,format=raw,cache=unsafe' % q(g), '-device', 'nvme,drive=d1,serial=GBOS',
-                   '-append', 'console=ttyS0 8250.nr_uarts=1 panic=-1 loglevel=4 rdinit=/init dcstep=%s dcboot=%d dcmin=%d' % (step, boot, minmb)]
+                   '-drive', 'file=%s,if=none,id=d1,format=raw,cache=unsafe' % q(g), '-device', 'nvme,drive=d1,serial=GBOS'] + sysargs + [
+                   '-append', 'console=ttyS0 8250.nr_uarts=1 panic=-1 loglevel=4 rdinit=/init dcstep=%s dcboot=%d dcmin=%d dcdisks=%d'
+                   % (step, boot, minmb, 3 if sysimg else 2)]
             out = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=1800).stdout
             if 'DC_DONE' not in out:
                 print(out[-3000:])
