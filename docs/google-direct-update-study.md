@@ -206,8 +206,29 @@ Not checked on the laptop: new CPU instructions, which are covered by try + roll
 Note: under phase 1 the real 16833189 → 17068098 port would have stopped on the fstab watch, which a person accepted on the
 PC. Phase 1 is deliberately stricter than a person.
 
-Next: step 4, the `local-google` set in `sysupdate.sh` (boot accepts a set made from the committed signed set plus the new
-super.img, super.layout and MANIFEST, after checking Google's proof again). Then the app's button. Not yet on the laptop.
+**Step 4, the local set (done 2026-12-10, lab, PC-tested).** `sysupdate.sh google-stage SUPER LAYOUT PROOF` (root) checks
+Google's signature, every partition of the new super.img and the port check, and puts a "local" bundle into `update.inbox`: a
+`local` file (format, the installed `system.manifest`'s sha256, seq, time), Google's `payload_metadata.bin` as `google.proof`, and
+only `files/super.img`, `files/super.layout` and `files/patched/MANIFEST`. Nothing signed by us is in it.
+
+At the next start, stage0 checks all of it again (`su_verify_local`) before Android runs:
+* the bundle holds nothing else, and was made for exactly the installed set;
+* Google's signature, with the installed `google-ota.pub`, whose hash the installed (our signed) set lists;
+* the layout has the installed partitions in the same order, each exactly Google's signed size, and each partition in
+  super.img has Google's signed sha256 (on the real 17068098 super.img: all six match, 6 s on the PC; the old one is refused);
+* `patched/MANIFEST` is the installed one with only its build line changed, to super.img's own fingerprint.
+
+It then writes the set's manifest itself (the installed one with the new build, seq and those three files) and the update goes on
+like any other: switch, try, commit or rollback (with the /data checkpoint). After the commit `update/installed-local` records it;
+`info` and `audit` say `local=google`, and the next published set clears it. Not covered by Google's signature: super.img's liblp
+metadata and the gaps, which stage0 does not use (it maps partitions from super.layout, which is checked).
+
+`tools/test_system_update.sh` has 24 new cases: stage, boot, commit, audit, a published set after it, rollback, refusals at stage
+(another key, a changed partition, needs a port, an old seq, a partition Google lacks) and at boot (super.img, an extra file,
+MANIFEST, another base, the proof, the layout, a forged manifest, a swapped key, a set without the key).
+
+Next: step 5, the app's button (GoogleDelta.buildSuperDirect, then a `google-stage` request). Not yet on the laptop: the
+installed set needs `google-ota.pub` and `port_anchors.txt`, so the first lab update that ships them comes first.
 
 ## 7. Recommendation
 

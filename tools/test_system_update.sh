@@ -474,6 +474,87 @@ rec "$CB/Download/gbos86-update-5-abc"
 check "cleanup: already gone: says so" "CL cleanup '$CG' | grep -q 'already gone' && [ ! -f '$CR' ]"
 check "request: a successful stage records its folder, cleanup is a request action" "grep -q 'su_record_source \"\$_real\" \"\$_base\"' '$ROOT/usb/sysupdate.sh' && grep -q '^    cleanup) ' '$ROOT/usb/sysupdate.sh'"
 
+# --- a Google build installed straight from Google: google-stage (the app's direct install) and the boot check of the local set
+command -v python3 >/dev/null || bad "local set: needs python3"
+openssl genrsa -3 -out "$T/gk.pem" 2048 2>/dev/null && openssl genrsa -3 -out "$T/gk2.pem" 2048 2>/dev/null || bad "local set: genrsa"
+gpub() { printf 'gbos86-google-ota-key 1\nrsa 2048 3 %s\n# test key\n' "$(openssl rsa -in "$1" -noout -modulus 2>/dev/null | sed 's/^Modulus=//')" > "$2"; }
+gpub "$T/gk.pem" "$T/gk.pub"; gpub "$T/gk2.pem" "$T/gk2.pub"
+cat > "$T/gproof.py" <<'PY'
+import hashlib, struct, subprocess, sys
+key, sup, out = sys.argv[1:4]
+def varint(v):
+    o = b''
+    while True:
+        c = v & 127; v >>= 7
+        if v: o += bytes([c | 128])
+        else: return o + bytes([c])
+def fld(n, wt, v):
+    t = varint(n << 3 | wt)
+    return t + (varint(v) if wt == 0 else varint(len(v)) + v)
+d = open(sup, 'rb').read()
+m = fld(3, 0, 4096) + fld(4, 0, 0) + fld(5, 0, 523)
+for n, b in (('system', d[0:4096]), ('vendor', d[4096:8192]), ('boot', b'boot')):
+    m += fld(13, 2, fld(1, 2, n.encode()) + fld(7, 2, fld(1, 0, len(b)) + fld(2, 2, hashlib.sha256(b).digest())))
+m += fld(12, 0, 9) + fld(14, 0, 1796059079)
+sm = lambda s: fld(1, 2, fld(1, 0, 2) + fld(2, 2, s))
+hdr = b'CrAU' + struct.pack('>QQI', 2, len(m), len(sm(b'\0' * 256)))
+s = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', key], input=hdr + m, capture_output=True, check=True).stdout
+open(out, 'wb').write(hdr + m + sm(s))
+PY
+mk_src "$T/s7" 16000001 v7; mk_tree "$T/t7" 16000001 v7; cp "$T/gk.pub" "$T/s7/usb/google-ota.pub"
+B7=$(build v7 "$T/s7" "$T/t7" 300) || bad "build v7"
+check "local set: a set can carry google-ota.pub (install.sh's optional file)" "grep -q ' google-ota.pub\$' '$B7/manifest'"
+# Google's new build as the app would have made it: another fingerprint in system_a, another vendor_a
+mkdir -p "$T/gn"; { echo "ro.system.build.fingerprint=$(FP 16000002)"; echo "super new"; } > "$T/gn/super.img"; truncate -s 4096 "$T/gn/super.img"
+echo "vendor new" >> "$T/gn/super.img"; truncate -s 8192 "$T/gn/super.img"; cp "$T/t7/super.layout" "$T/gn/super.layout"
+python3 -I "$T/gproof.py" "$T/gk.pem" "$T/gn/super.img" "$T/gn/proof" || bad "local set: proof"
+python3 -I "$T/gproof.py" "$T/gk2.pem" "$T/gn/super.img" "$T/gn/proof.otherkey" || bad "local set: proof 2"
+GS() { (export SYSUPDATE_TEST_PORT_RC=${PRC:-0}; SU google-stage "$T/gn/super.img" "$T/gn/super.layout" "${GP:-$T/gn/proof}" --gbos "$G" --seq "${GSEQ:-400}" "$@"); }
+LB=$G/update.inbox/gbos86-update-000000000400-local
+install_set "$B7"; S7=$(snap)
+check "google-stage: checks and stages a local bundle (local, google.proof, 3 files)" "GS > '$T/o' 2>&1 && [ \"\$(cd '$LB' && find . -type f | sort | tr '\n' ' ')\" = './files/patched/MANIFEST ./files/super.img ./files/super.layout ./google.proof ./local ' ] && grep -q 'staged Google build 16000002' '$T/o'"
+check "google-stage: patched/MANIFEST = the installed one with the new build line" "grep -qx '# build $(FP 16000002)' '$LB/files/patched/MANIFEST' && [ \"\$(grep -v '^# build' '$LB/files/patched/MANIFEST')\" = \"\$(grep -v '^# build' '$G/patched/MANIFEST')\" ]"
+check "google-stage: nothing installed changed" "[ \"\$(snap)\" = \"\$S7\" ]"
+check "local set boots: switched in, trying, local=1" "[ \$(boot) = 0 ] && [ \"\$(st phase)\" = trying ] && [ \"\$(st local)\" = 1 ] && [ \"\$(st google_new)\" = 16000002 ] && grep -q 'straight from Google' '$G/update/status.txt'"
+check "local set: super.img and patched/MANIFEST are the new ones, everything else as before" "cmp -s '$T/gn/super.img' '$G/super.img' && grep -qx '# build $(FP 16000002)' '$G/patched/MANIFEST' && cmp -s '$B7/files/hook.sh' '$G/hook.sh'"
+check "local set: system.manifest = the old one with the new build, seq and 3 files" "grep -qx 'seq 400' '$G/system.manifest' && grep -qx 'google_build 16000002' '$G/system.manifest' && grep -qx 'google_fingerprint $(FP 16000002)' '$G/system.manifest' && [ -z \"\$(diff '$B7/manifest' '$G/system.manifest' | grep '^>' | grep -vE '^> (seq|google_build|google_fingerprint|created) |^> f [0-9a-f]{64} [0-9]+ (super.img|super.layout|patched/MANIFEST)\$')\" ] && [ \"\$(wc -l < '$B7/manifest')\" = \"\$(wc -l < '$G/system.manifest')\" ]"
+android_ok
+check "local set: boot-ok commits it, info and audit say local=google, audit finds nothing modified" "[ ! -f '$G/update/state' ] && SU info '$G' | grep -qx 'local=google' && SU audit '$G' > '$T/o' && grep -qx 'local=google' '$T/o' && grep -qx 'modified=no' '$T/o'"
+mk_src "$T/s8" 16000002 v8; cp "$T/gk.pub" "$T/s8/usb/google-ota.pub"; mk_tree "$T/t8" 16000002 v8
+B8=$(build v8 "$T/s8" "$T/t8" 500) || bad "build v8"
+inbox "$B8"; boot >/dev/null; android_ok
+check "a published set installed after it clears local (info local=no)" "SU info '$G' > '$T/o' && grep -qx 'seq=500' '$T/o' && grep -qx 'local=no' '$T/o' && [ ! -f '$G/update/installed-local' ]"
+# rollback of a local set
+install_set "$B7"; GS >/dev/null 2>&1; boot >/dev/null; touch "$G/update/rollback-request"
+check "local set: rollback restores the previous set exactly" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$S7\" ] && grep -q 'rolled back' '$G/update/status.txt' && [ ! -f '$G/update/installed-local' ]"
+# google-stage refusals: nothing reaches the inbox
+install_set "$B7"
+check "google-stage: refuses a proof signed by another key" "! GP=$T/gn/proof.otherkey GS >/dev/null 2>&1 && [ -z \"\$(ls '$G/update.inbox' 2>/dev/null)\" ]"
+cp "$T/gn/super.img" "$T/gn/super.good"; printf 'X' | dd of="$T/gn/super.img" bs=1 seek=5000 conv=notrunc 2>/dev/null
+check "google-stage: refuses a super.img whose vendor_a is not Google's" "GS > '$T/o' 2>&1; [ \$? != 0 ] && grep -q 'vendor_a in super.img is not the one Google signed' '$T/o' && [ -z \"\$(ls '$G/update.inbox' 2>/dev/null)\" ]"
+cp "$T/gn/super.good" "$T/gn/super.img"
+check "google-stage: a build that needs a port says NEEDS-PORT (exit 3), stages nothing" "PRC=3 GS > '$T/o' 2>&1; [ \$? = 3 ] && grep -q NEEDS-PORT '$T/o' && [ -z \"\$(ls '$G/update.inbox' 2>/dev/null)\" ]"
+check "google-stage: refuses a seq not newer than the installed set's" "! GSEQ=300 GS >/dev/null 2>&1"
+printf 'system_a 0 8\nodm_a 8 8\n' > "$T/gn/lay.odm"
+check "google-stage: a layout partition Google's update lacks says NEEDS-PORT" "(export SYSUPDATE_TEST_PORT_RC=0; SU google-stage '$T/gn/super.img' '$T/gn/lay.odm' '$T/gn/proof' --gbos '$G' --seq 400) > '$T/o' 2>&1; [ \$? = 3 ] && grep -q 'no odm partition' '$T/o'"
+# the boot check: a staged local bundle changed afterwards is refused, nothing installed changes
+lbad() { # NAME COMMAND-ON-$LB REASON-GREP
+  install_set "$B7"; GS >/dev/null 2>&1 || { bad "local boot refusal $1: stage failed"; return; }
+  (cd "$LB" && eval "$2")
+  check "local set refused at boot: $1" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$S7\" ] && grep -q '$3' '$G/update/status.txt'"
+}
+lbad "super.img changed after staging" "printf X | dd of=files/super.img bs=1 seek=100 conv=notrunc 2>/dev/null" "system_a in super.img is not the one Google signed"
+lbad "an extra file (hook.sh)" "echo evil > files/hook.sh" "has something it may not"
+lbad "patched/MANIFEST with an extra line" "echo 'bind /new/system/lib64/x.so 00 patched/x.so' >> files/patched/MANIFEST" "patched/MANIFEST is not the installed one"
+lbad "made for another installed set" "sed -i \"s/^base .*/base $(printf '%064d' 0)/\" local" "made for another installed set"
+lbad "the proof changed" "printf X | dd of=google.proof bs=1 seek=60 conv=notrunc 2>/dev/null" "update refused"
+lbad "the layout moved a partition" "printf 'system_a 8 8\nvendor_a 0 8\n' > files/super.layout" "update refused"
+lbad "a forged manifest is replaced by the computed one" "printf 'gbos86-system-set 1\n' > manifest; printf 'X' | dd of=files/super.img bs=1 seek=100 conv=notrunc 2>/dev/null" "not the one Google signed"
+install_set "$B7"; GS >/dev/null 2>&1; cp "$T/gk2.pub" "$G/google-ota.pub"; python3 -I "$T/gproof.py" "$T/gk2.pem" "$T/gn/super.img" "$LB/google.proof"
+check "local set refused at boot: google-ota.pub swapped on GBOSSYS (not the set's)" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && grep -q 'no Google OTA key' '$G/update/status.txt'"
+install_set "$B1"
+check "google-stage: an installed set without google-ota.pub cannot take Google's update" "! GS >/dev/null 2>&1 && [ -z \"\$(ls '$G/update.inbox' 2>/dev/null)\" ]"
+
 # --- bug report (the app's Bug report card): collection, redaction, REPORT.md, packing
 RG=$T/rg/gbos; RO=$T/rg/out; mkdir -p "$RG/logs/boot-7" "$RG/logs/boot-8" "$RG/logs/boot-9" "$RG/update" "$RO"
 echo 'gbos86-sysupdate-key 1' > "$RG/sysupdate.pub"; echo 'none' >> "$RG/sysupdate.pub"

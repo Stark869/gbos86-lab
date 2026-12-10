@@ -186,6 +186,13 @@ the next start checks it again like any other file.
   (zip64, a split partition placed out of order, a zero extent, a dropped connection). Once, by hand, the real partitions of build
   16693588 in a 3.2 GB zip64 test zip gave exactly the published `super.img` (sha256 `e94590cf...`, 29 s on the PC).
 
+### Lab: a Google build installed without our signature
+
+`sysupdate.sh google-stage SUPER LAYOUT PROOF` stages a super.img the app built from Google's own delta as a "local" set: Google's
+signature (`gbos/google-ota.pub`, from Google's otacerts) vouches for each partition, the port check for our patches, and the rest of
+the set stays byte for byte the installed signed one. The next start checks it all again before Android runs. Details:
+`docs/google-direct-update-study.md` section 6c, step 4.
+
 ### Google's delta OTA (about 120 MB instead of 7.7 GB)
 
 Before Google's full image, the app tries Google's own **delta OTA** from the installed build to the update's (`core/GoogleDelta.java`).
@@ -412,6 +419,7 @@ update's state, backups and kernel copy, and copies the stick's `system.manifest
 | `gbos/update/state`, `plan`, `engine.sh`, `kernel.prev` | the pending update (never edit them) |
 | `gbos/update/status.txt`, `history.txt` | the last result, and the last 200 |
 | `gbos/update/boot-ok`, `android-started`, `rollback-request` | markers (the last one is yours to create) |
+| `gbos/update/installed-local`, `port-check.txt` | the installed set was made on the laptop from Google's update (lab); the last port check |
 
 ## Limits and open points
 
