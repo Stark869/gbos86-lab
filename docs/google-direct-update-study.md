@@ -13,7 +13,7 @@ longer fits, a new Trusty service, a new CPU instruction). For those it must sto
 |---|---|---|---|
 | 16658739 → 16693588 (R4 → R5) | unchanged | build line only | – |
 | 16693588 → 16833189 | unchanged | build line only | – |
-| 16833189 → 17068098 | unchanged | build line + 2 libcrypto *original* hashes (our BoringSSL replaces it whole, same file) | `GBOS_VKINTEL_SHA` pin in hook.sh (software rendering only); fstab watch hash (`errors=panic` dropped, a WARN) |
+| 16833189 → 17068098 | unchanged | build line + the fstab watch hash (`errors=panic` dropped, a WARN). Corrected 2026-12-10: the libcrypto originals did not change (`git diff a74fcbe~1 a74fcbe`; the laptop's port check agrees) | `GBOS_VKINTEL_SHA` pin in hook.sh (software rendering only) |
 
 The patched files themselves never changed. Every port was: check that the patches still fit, then write down the new
 hashes. A machine can do that. Two of three ports were nothing but the build line.
@@ -177,8 +177,37 @@ made a super.img byte-identical to the feed path's (`f4970675...`, about 2 min o
 manifest byte, and a layout partition Google's update lacks ("needs a gbOS86 port"), with nothing left behind. The feed path now
 goes through the same code (`GoogleDelta.Target`). `tools/test_google_delta.sh` (`DIRECT_ONLY=1` for only this).
 
-Next: step 3, the port check on the laptop (the new partitions against `patched/MANIFEST`'s originals and hook.sh's anchors),
-then step 4, the `local-google` set in `sysupdate.sh`. The app has no button for it yet.
+**Step 3, the port check on the laptop (done 2026-12-10, lab, PC and QEMU-tested).** `sysupdate.sh port-check SUPER LAYOUT
+--out DIR` mounts the new super.img's partitions read-only as stage0 does (loop devices at each partition's offset) and checks
+the following.
+
+It stops ("needs a gbOS86 port") when:
+* the build is another Android release or branch, or not newer than the installed one;
+* a `patched/MANIFEST` original or watched file changed;
+* an anchor in `usb/port_anchors.txt` is gone. These are the same anchors as `port_build.py` (a test keeps the two lists in
+  step), plus the SELinux types the gbos.rc seclabels use;
+* a software-rendering pin no longer matches, but only when the laptop renders in software.
+
+It warns about changed APEX files (their libcrypto may stay Google's).
+
+It writes the new build's `patched/MANIFEST`: the same lines, with its own build line.
+
+Results:
+* 17068098 over an older install: hash-only, and the MANIFEST it writes is byte-identical to the shipped one.
+* 16833189 as the "new" build: stopped by one thing, the fstab Google edited. All 5 patches still fit; this is also what
+  the real port changed (the table in section 1 is corrected).
+* Each single change on a copy of the tree is caught: a hidden rc renamed, the fstab, libz, the init.rc line, an SELinux
+  type, the GPU pins, the release, the branch, the date. A changed APEX only warns.
+* `tools/test_port_check.sh` (15 cases) and `tools/test_port_check_qemu.py`: the mount path as root under our kernel gives
+  the same 47-line report as the extracted tree, and releases every mount and loop device.
+
+Not checked on the laptop: new CPU instructions, which are covered by try + rollback (and the /data checkpoint).
+
+Note: under phase 1 the real 16833189 → 17068098 port would have stopped on the fstab watch, which a person accepted on the
+PC. Phase 1 is deliberately stricter than a person.
+
+Next: step 4, the `local-google` set in `sysupdate.sh` (boot accepts a set made from the committed signed set plus the new
+super.img, super.layout and MANIFEST, after checking Google's proof again). Then the app's button. Not yet on the laptop.
 
 ## 7. Recommendation
 

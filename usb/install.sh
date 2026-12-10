@@ -153,6 +153,8 @@ FILES="super.img super.layout hook.sh stick_fat.sh optimize.sh aidiag.sh native_
 [ -f "$G/data_checkpoint.sh" ] && FILES="$FILES data_checkpoint.sh"
 # Google's OTA key (tools/google_ota_key.sh): sysupdate.sh google-proof checks Google's update payloads against it.
 [ -f "$G/google-ota.pub" ] && FILES="$FILES google-ota.pub"
+# What sysupdate.sh port-check expects of a Google build (anchors of hook.sh and friends).
+[ -f "$G/port_anchors.txt" ] && FILES="$FILES port_anchors.txt"
 DIRS="firmware patched audio installer kmod modules surface ksu"
 # Optional, used at boot when present: sensors/, camera/ (calibration extracted from the Windows tuning files,
 # stick only, never in git: read by installer/bin/ipu6-camera-bridge.sh), thermal/ (hook.sh's Latitude 7320

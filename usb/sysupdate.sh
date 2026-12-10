@@ -1749,6 +1749,147 @@ cmd_google_proof() { # PROOF [--pub FILE] [--out DIR]: check a Google OTA proof,
   cat "$_o/parts"
 }
 
+# ---------------------------------------------------------------------------------------------------------------- port check
+# Is a new Google build one where only hashes change, so the installed patches and boot scripts work on it as they are? (phase 1 of
+# docs/google-direct-update-study.md; the PC's tools/port_build.py does the full port). Checked on the new build's partitions,
+# mounted as stage0 mounts them (ROOT = system_a, ROOT/vendor, ROOT/system_ext, ...):
+#   STOP  another Android release or branch, not newer than the running build, a patch original (patched/MANIFEST early/bind) or a
+#         watched file Google changed, an anchor of gbos/port_anchors.txt gone, a software-rendering pin (hook.sh) that no longer
+#         matches when this laptop renders in software
+#   WARN  APEX files that changed (their libcrypto may stay Google's: slower Play installs, no harm)
+#   INFO  what cannot be checked here (instruction scan: a build that needs a new emulated instruction crashes its try and is rolled back)
+# su_port_check ROOT MANIFEST ANCHORS HOOK OUTDIR GPU_SW RUN_RELEASE RUN_BRANCH RUN_DATE [OLDROOT]: writes OUTDIR/report (one
+# "OK|INFO|WARN|STOP text" per line), OUTDIR/MANIFEST (patched/MANIFEST for the new build: only its build line changes),
+# OUTDIR/fingerprint. 0 = hash-only, 3 = needs a gbOS86 port, 1 = cannot check.
+su_pc() { echo "$*" >> "$_pco/report"; case $1 in STOP) _pcs=$((_pcs + 1));; WARN) _pcw=$((_pcw + 1));; esac; }
+su_prop() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
+su_port_check() {
+  _r=$1; _man=$2; _anc=$3; _hook=$4; _pco=$5; _gsw=$6; _rrel=$7; _rbr=$8; _rdate=$9; _old=${10:-}
+  _pcs=0; _pcw=0; mkdir -p "$_pco" && : > "$_pco/report" || return 1
+  [ -f "$_r/system/build.prop" ] && [ -d "$_r/vendor/etc" ] || { SU_ERR="port check: no Android root at $_r"; return 1; }
+  [ -f "$_man" ] && [ -f "$_anc" ] && [ -f "$_hook" ] || { SU_ERR="port check: patched/MANIFEST, port_anchors.txt or hook.sh missing"; return 1; }
+  # 1. the build
+  _bp=$_r/system/build.prop
+  _fp=$(su_prop "$_bp" ro.system.build.fingerprint); _rel=$(su_prop "$_bp" ro.build.version.release); _id=$(su_prop "$_bp" ro.build.id)
+  _date=$(su_prop "$_bp" ro.build.date.utc); _br=$(echo "$_id" | cut -d. -f1-2)
+  if [ -z "$_fp" ] || [ -z "$_rel" ] || [ -z "$_id" ] || [ -z "$_date" ]; then su_pc STOP "build: system/build.prop has no fingerprint, release, id or date"
+  else
+    [ "$_rel" = "$_rrel" ] && su_pc OK "build: Android $_rel, as installed" || su_pc STOP "build: Android $_rel, the installed system is $_rrel (a new release needs a gbOS86 port)"
+    [ "$_br" = "$_rbr" ] && su_pc OK "build: branch $_br, as installed" || su_pc STOP "build: branch $_br ($_id), the installed system is $_rbr"
+    case "$_date$_rdate" in *[!0-9]*) su_pc STOP "build: bad build date ($_date, installed $_rdate)";;
+      *) [ "$_date" -gt "$_rdate" ] && su_pc OK "build: newer than the installed one ($_date > $_rdate)" || su_pc STOP "build: not newer than the installed one ($_date <= $_rdate)";; esac
+  fi
+  # 2. patches and watched files (patched/MANIFEST)
+  while read -r _k _a _b _c; do
+    case $_k in
+      early|bind) _f=$_r${_a#/new}
+        if [ ! -f "$_f" ]; then su_pc STOP "patch: $_a is gone (its patch $_c has nothing to go over)"
+        elif [ "$(su_sha "$_f")" = "$_b" ]; then su_pc OK "patch: $_a unchanged (${_b%"${_b#????????????}"}): $_c still fits"
+        else su_pc STOP "patch: Google changed $_a ($(su_sha "$_f" | cut -c1-12), patch made for ${_b%"${_b#????????????}"}): $_c must be re-made"; fi;;
+      watch) _t=${_a%%:*}; _p=${_a#*:}
+        case $_t in system|vendor|system_ext|product) _f=$_r/$_t/$_p;; *) su_pc STOP "watch: unknown tree in $_a"; continue;; esac
+        _h=missing; [ -f "$_f" ] && _h=$(su_sha "$_f")
+        [ "$_h" = "$_b" ] && su_pc OK "watch: $_a unchanged" || su_pc STOP "watch: Google changed $_a (our overlay was made from the old one)";;
+      apex) ;;
+    esac
+  done < "$_man"
+  # 3. anchors
+  _tab=$(printf '\t')
+  while IFS="$_tab" read -r _k _a _b _c; do
+    case $_k in ''|'#'*) continue;; esac
+    case $_k in
+      file) [ -e "$_r$_a" ] && su_pc OK "anchor: $_b" || su_pc STOP "anchor gone: $_b ($_a)";;
+      count1) _n=$(awk -v t="$_b" '$0 == t { n++ } END { print n + 0 }' "$_r$_a" 2>/dev/null)
+        [ "$_n" = 1 ] && su_pc OK "anchor: $_c" || su_pc STOP "anchor gone: $_c (${_n:-no file}: $_a)";;
+      line) awk -v t="$_b" '$0 == t { f = 1 } END { exit !f }' "$_r$_a" 2>/dev/null && su_pc OK "anchor: $_c" || su_pc STOP "anchor gone: $_c ($_a)";;
+      grep) awk -v t="$_b" '$0 ~ t { f = 1 } END { exit !f }' "$_r$_a" 2>/dev/null && su_pc OK "anchor: $_c" || su_pc STOP "anchor gone: $_c ($_a)";;
+      service) _hit=
+        for _f in "$_r"/system/etc/init/*.rc "$_r"/system/etc/init/hw/*.rc "$_r"/system_ext/etc/init/*.rc "$_r"/vendor/etc/init/*.rc "$_r"/vendor/etc/init/hw/*.rc; do
+          [ -f "$_f" ] && awk -v s="$_a" '$1 == "service" && $2 == s { f = 1 } END { exit !f }' "$_f" && { _hit=1; break; }
+        done
+        [ -n "$_hit" ] && su_pc OK "anchor: service $_a ($_b)" || su_pc STOP "anchor gone: service $_a is not defined ($_b)";;
+      sepolicy) [ -f "$_r/vendor/etc/selinux/precompiled_sepolicy" ] && tr -c 'A-Za-z0-9_' '\n' < "$_r/vendor/etc/selinux/precompiled_sepolicy" | grep -qx "$_a" \
+          && su_pc OK "anchor: SELinux type $_a ($_b)" \
+          || su_pc STOP "anchor gone: SELinux type $_a ($_b)";;
+      *) su_pc STOP "port_anchors.txt: unknown kind $_k";;
+    esac
+  done < "$_anc"
+  # 4. software rendering pins (hook.sh gbos_gpu_bind): only a problem on a laptop that renders in software
+  for _v in GBOS_GRALLOC_SHA:lib64/libminigbm_gralloc.so GBOS_LIBGBM_SHA:lib64/libgbm.so GBOS_VKINTEL_SHA:lib64/hw/vulkan.intel.so; do
+    _n=${_v%%:*}; _f=$_r/vendor/${_v#*:}
+    _l=$(sed -n "s/^$_n=\"\{0,1\}\([0-9a-f ]*\)\"\{0,1\}\$/\1/p" "$_hook" | head -n 1)
+    _h=missing; [ -f "$_f" ] && _h=$(su_sha "$_f")
+    case " $_l " in *" $_h "*) su_pc OK "software rendering: vendor/${_v#*:} listed in hook.sh $_n";;
+      *) if [ "$_gsw" = 1 ]; then su_pc STOP "software rendering: vendor/${_v#*:} is new and this laptop renders in software (hook.sh $_n)"
+         else su_pc INFO "software rendering: vendor/${_v#*:} is new (hook.sh $_n); not used here (real GPU)"; fi;;
+    esac
+  done
+  # 5. APEX files (apex_patch.sh binds libcrypto inside them by hash at boot; a changed one stays Google's)
+  if [ -n "$_old" ]; then
+    _ac=0; _an=
+    for _f in "$_r"/system/apex/*.apex "$_r"/system_ext/apex/*.apex "$_r"/vendor/apex/*.apex; do
+      [ -f "$_f" ] || continue
+      _p=${_f#"$_r"}
+      cmp -s "$_f" "$_old$_p" 2>/dev/null || { _ac=$((_ac + 1)); _an="$_an ${_p##*/}"; }
+    done
+    [ $_ac = 0 ] && su_pc OK "APEX: none changed" || su_pc WARN "APEX: $_ac changed ($(echo $_an | cut -c1-200)): a changed libcrypto stays Google's (slower Play installs)"
+  fi
+  su_pc INFO "not checked here: new CPU instructions (a build that needs one crashes its try and is rolled back)"
+  # the new build's patched/MANIFEST: the same lines, its build line
+  sed "s|^# build .*|# build $_fp|" "$_man" > "$_pco/MANIFEST" && echo "$_fp" > "$_pco/fingerprint" || return 1
+  [ $_pcs = 0 ] && return 0
+  return 3
+}
+
+# su_super_mount SUPER LAYOUT ROOT: mounts super.img's partitions read-only as stage0 does (system_a at ROOT, NAME_a at ROOT/NAME);
+# su_super_umount ROOT undoes it. Loop devices are recorded in ROOT.loops.
+su_super_mount() {
+  mkdir -p "$3" && : > "$3.loops" || return 1
+  while read -r _n _s _l; do
+    case $_n in system_a) _t=$3;; *_a) _t=$3/${_n%_a};; *) continue;; esac
+    case "$_s$_l" in ''|*[!0-9]*) SU_ERR="bad super.layout line: $_n"; return 1;; esac
+    _d=$(losetup -f 2>/dev/null) && [ -n "$_d" ] || { SU_ERR="no free loop device"; return 1; }
+    [ -b "$_d" ] || { [ -b "/dev/block/${_d##*/}" ] && _d=/dev/block/${_d##*/}; }
+    losetup -r -o $((_s * 512)) "$_d" "$1" || { SU_ERR="losetup $_n failed"; return 1; }
+    echo "$_d" >> "$3.loops"
+    [ -d "$_t" ] || { SU_ERR="$_n: no mount point ${_t#"$3"} in system"; return 1; }
+    mount -t erofs -o ro "$_d" "$_t" || { SU_ERR="mounting $_n failed"; return 1; }
+  done < "$2"
+}
+su_super_umount() {
+  for _t in "$1"/system_dlkm "$1"/vendor_dlkm "$1"/system_ext "$1"/product "$1"/vendor "$1"; do grep -q " $_t " /proc/mounts 2>/dev/null && umount "$_t" 2>/dev/null; done
+  [ -f "$1.loops" ] && while read -r _d; do losetup -d "$_d" 2>/dev/null; done < "$1.loops"
+  rm -f "$1.loops"
+}
+cmd_port_check() { # SUPER LAYOUT --out DIR [--gbos G] [--gpu-sw 0|1] [--running RELEASE BRANCH DATE] [--old ROOT] | --tree ROOT ...
+  _sup=; _lay=; _tree=; _o=; _g=$(dirname "$0"); _gsw=${GBOS_GPU_SW:-0}; _rr=; _rb=; _rd=; _ol=
+  while [ $# -gt 0 ]; do case $1 in
+    --tree) _tree=$2; shift 2;; --out) _o=$2; shift 2;; --gbos) _g=$2; shift 2;; --gpu-sw) _gsw=$2; shift 2;; --old) _ol=$2; shift 2;;
+    --running) _rr=$2; _rb=$3; _rd=$4; shift 4;;
+    -*) su_die "port-check: unknown option $1";;
+    *) if [ -z "$_sup" ]; then _sup=$1; else _lay=$1; fi; shift;;
+  esac; done
+  [ -n "$_o" ] || su_die "port-check: --out DIR missing"
+  if [ -z "$_rr" ]; then # the running system (Android)
+    _rr=$(getprop ro.build.version.release 2>/dev/null); _rb=$(getprop ro.build.id 2>/dev/null | cut -d. -f1-2); _rd=$(getprop ro.build.date.utc 2>/dev/null)
+    [ -n "$_ol" ] || _ol=/
+  fi
+  [ -n "$_rr" ] && [ -n "$_rb" ] && [ -n "$_rd" ] || su_die "port-check: the installed build is unknown (use --running RELEASE BRANCH DATE)"
+  [ "$_ol" = / ] && _ol=
+  if [ -z "$_tree" ]; then
+    { [ -f "$_sup" ] || [ -b "$_sup" ]; } && [ -f "$_lay" ] || su_die "usage: port-check SUPER LAYOUT --out DIR | --tree ROOT --out DIR"
+    _tree=$W/pc-root
+    su_super_mount "$_sup" "$_lay" "$_tree" || { su_super_umount "$_tree"; su_die "$SU_ERR"; }
+  fi
+  su_port_check "$_tree" "$_g/patched/MANIFEST" "$_g/port_anchors.txt" "$_g/hook.sh" "$_o" "$_gsw" "$_rr" "$_rb" "$_rd" "$_ol"; _rc=$?
+  [ "$_tree" = "$W/pc-root" ] && su_super_umount "$_tree"
+  [ $_rc = 1 ] && su_die "${SU_ERR:-port check failed}"
+  cat "$_o/report"
+  if [ $_rc = 0 ]; then echo "port-check: hash-only: $(cat "$_o/fingerprint") can be installed as it is ($_pcw warnings)"
+  else echo "port-check: needs a gbOS86 port ($_pcs stops, $_pcw warnings)"; fi
+  return $_rc
+}
+
 # ---------------------------------------------------------------------------------------------------------------- main
 _cmd=${1:-}; [ $# -gt 0 ] && shift
 case "$_cmd" in stage|cancel|boot-ok|cfg-write|cfg-restore) su_stick_rw "$_cmd" "$@";; esac
@@ -1775,5 +1916,6 @@ case "$_cmd" in
   super-part) [ $# -ge 4 ] || su_die "usage: super-part G NAME BYTES OUT [RUNTIME_OUT]"; cmd_super_part "$@";;
   ota-hosts) [ $# -ge 1 ] || su_die "usage: ota-hosts open|close"; cmd_ota_hosts "$@";;
   google-proof) [ $# -ge 1 ] || su_die "usage: google-proof PROOF [--pub FILE] [--out DIR]"; su_tmp; cmd_google_proof "$@";;
+  port-check) su_tmp; cmd_port_check "$@"; exit $?;;
   *) echo "usage: sh sysupdate.sh {stage BUNDLE|cancel|status|verify BUNDLE} (see the top of this file and docs/system-update.md)" >&2; exit 2;;
 esac
