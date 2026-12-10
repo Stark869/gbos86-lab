@@ -160,8 +160,8 @@ gbos_volkeys_load() {
 # cdc_mbim, usbserial, usb_wwan, option, qcserial (kernel/gbos_wwan/build.sh, built for this kernel). Loaded only where a known
 # modem is plugged in: Dell DW5821e (413c:81d7, Qualcomm X20; Latitude 7320 and other Latitudes). WWAN in gbos.cfg:
 #   auto (default) known modems only     1  load them anyway (another modem)     0  never
-# After loading, the modem has /dev/cdc-wdmN (QMI or MBIM control) and /dev/ttyUSB* (AT, NMEA). Data and GPS need a service on
-# top (not yet). Logs one line with what appeared.
+# After loading, the modem has /dev/cdc-wdmN (QMI or MBIM control) and /dev/ttyUSB* (AT, NMEA); hook.sh gbos_gps_select runs the
+# GPS service on top (GBOS_WWAN_MODEM). Logs one line with what appeared.
 gbos_wwan_load() {
   sys=${GBOS_SYSFS_ROOT:-/sys}; _ww=${WWAN:-auto}; _wf=
   [ "$_ww" = 0 ] && return 0
@@ -179,6 +179,8 @@ gbos_wwan_load() {
     if ${GBOS_INSMOD:-insmod} "$_wk/$_wm.ko" 2>/dev/null; then _wok="$_wok $_wm"; else _wbad="$_wbad $_wm"; fi
   done
   sleep 1
+  # hook.sh gbos_gps_select starts the GPS service only for a modem whose drivers loaded.
+  case " $_wok " in *" option "*|*" qmi_wwan "*|*" cdc_mbim "*) GBOS_WWAN_MODEM=${_wf:-WWAN=1} ;; esac
   log "hwdetect: wwan: modem ${_wf:-(WWAN=1)}: loaded${_wok:- none}${_wbad:+, FAILED$_wbad}; $(ls /dev/cdc-wdm* /dev/ttyUSB* 2>/dev/null | tr '\n' ' ')"
 }
 # --- end wwan load ---

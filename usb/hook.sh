@@ -560,6 +560,68 @@ gbos_thermal_hal_hide_google() {
   fi
 }
 
+# --- gps service (tested by tools/test_gps.sh and modem/qemu_test.sh) ---
+# GPS from the built-in WWAN modem (Dell DW5821e) through modem/ (CapivaOS pc-modemd and GNSS HAL, Apache-2.0). Google's image has
+# no GNSS HAL, and its features.xml marks the GPS feature unavailable ("AL is not designed to have GPS support by default").
+# Only where gbos_wwan_load (hwdetect.sh) loaded the drivers for a modem (GBOS_WWAN_MODEM) and GPS is not 0 (gbos.cfg):
+#   gbos_gps_select     sets GBOS_GPS_RC, the gbos.rc block: gbos_modemd (root daemon that owns the modem, starts its GNSS
+#                       engine, forwards NMEA on /dev/socket/pc_modemd) and gbos_gnss (the HAL, IGnss/default version 6)
+#   gbos_gps_mounts R   declares the HAL in R/vendor/etc/vintf/manifest (tmpfs copy + gbos-gnss.xml: servicemanager refuses an
+#                       undeclared one) and turns android.hardware.location.gps on in R/system/etc/permissions/features.xml
+# Mobile data stays off (persist.sys.pc.modem.enabled false): CapivaOS gives Android the network with a platform-signed app.
+GBOS_GNSS_VINTF='<manifest version="1.0" type="device">
+    <hal format="aidl">
+        <name>android.hardware.gnss</name>
+        <version>6</version>
+        <fqname>IGnss/default</fqname>
+    </hal>
+</manifest>'
+gbos_gps_select() {
+  GBOS_GPS_RC=
+  [ "${GPS:-auto}" = 0 ] && { log "hook: gps: off (GPS=0)"; return 0; }
+  [ -n "${GBOS_WWAN_MODEM:-}" ] || return 0
+  if [ ! -x "$G/modem/gbos_modemd" ] || [ ! -x "$G/modem/gbos_gnss" ]; then
+    log "hook: gps: modem $GBOS_WWAN_MODEM, but gbos/modem/gbos_modemd or gbos_gnss is missing: no GPS"; return 0
+  fi
+  GBOS_GPS_RC="# GPS from the WWAN modem (modem/: CapivaOS pc-modemd and GNSS HAL). Mobile data off: nothing gives Android the network.
+on post-fs-data
+    setprop persist.sys.pc.modem.enabled false
+service gbos_modemd /postinstall/gbos/modem/gbos_modemd
+    class late_start
+    user root
+    group root system
+    socket pc_modemd stream 0660 root system
+    seclabel u:r:shell:s0
+service gbos_gnss /postinstall/gbos/modem/gbos_gnss
+    class hal
+    user system
+    group system
+    seclabel u:r:hal_gnss_default:s0
+    interface aidl android.hardware.gnss.IGnss/default"
+  log "hook: gps: modem $GBOS_WWAN_MODEM: gbos_modemd and the GNSS HAL queued (logcat tags pc-modemd, pc-gnss)"
+}
+# $1 = new root, $2 = staging folder (default /tmp/gbos-vintf). Returns 1 when the HAL could not be declared.
+gbos_gps_mounts() {
+  [ -n "${GBOS_GPS_RC:-}" ] || return 0
+  _gv=$1/vendor/etc/vintf/manifest; _gs=${2:-/tmp/gbos-vintf}
+  if ! { rm -rf "$_gs" && mkdir -p "$_gs" && cp -a "$_gv/." "$_gs/" && echo "$GBOS_GNSS_VINTF" > "$_gs/gbos-gnss.xml"; }; then
+    log "hook: gps: GNSS HAL NOT declared (cannot stage $_gv)"; return 1
+  fi
+  mount -t tmpfs -o mode=0755 tmpfs "$_gv" || { log "hook: gps: GNSS HAL NOT declared (tmpfs over $_gv failed)"; return 1; }
+  cp -a "$_gs/." "$_gv/" && chmod 0644 "$_gv/gbos-gnss.xml" || { umount "$_gv"; log "hook: gps: GNSS HAL NOT declared (copy failed)"; return 1; }
+  _gf=$1/system/etc/permissions/features.xml; _gt=$_gs.features.xml
+  if grep -q '<unavailable-feature name="android.hardware.location.gps" */>' "$_gf" 2>/dev/null; then
+    sed 's|<unavailable-feature name="android.hardware.location.gps" */>|<feature name="android.hardware.location.gps" />|' "$_gf" > "$_gt" \
+      && chmod 0644 "$_gt" && mount --bind "$_gt" "$_gf" && _gfm="GPS feature on" || _gfm="GPS feature NOT turned on"
+  elif grep -q '<feature name="android.hardware.location.gps"' "$_gf" 2>/dev/null; then _gfm="GPS feature already on"
+  else
+    sed 's|</permissions>|    <feature name="android.hardware.location.gps" />\n</permissions>|' "$_gf" > "$_gt" \
+      && chmod 0644 "$_gt" && mount --bind "$_gt" "$_gf" && _gfm="GPS feature added" || _gfm="GPS feature NOT added"
+  fi
+  log "hook: gps: IGnss/default version 6 declared (vendor vintf gbos-gnss.xml), $_gfm"
+}
+# --- end gps service ---
+
 gbos_configure_kvm_trace() {
   GBOS_KVM_TRACE_SETUP=
   GBOS_KVM_TRACE_ON=
@@ -1355,6 +1417,7 @@ fi
   gbos_tablet_mode_config
   gbos_sysupdate_rc
   gbos_thermal_hal_select
+  gbos_gps_select
   gbos_ath11k_wifi_tuning
   gbos_apps_rc
   FPRC=
@@ -1790,6 +1853,8 @@ service gbos_soft_gk /postinstall/gbos/soft_gk
     interface aidl android.hardware.gatekeeper.IGatekeeper/default
 
 $GBOS_THERMAL_HAL_RC
+
+$GBOS_GPS_RC
 
 $FPRC
 
@@ -2306,6 +2371,7 @@ fi
 gbos_latitude_thermal_config /new "$G/thermal/latitude7320_thermal_info_config.json" \
   "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" || gbos_generic_thermal_config /new
 gbos_thermal_hal_hide_google /new
+gbos_gps_mounts /new
 # Gatekeeper is Trusty-backed (VSOCK:200) and enroll never returns, so setting a lock-screen
 # password hangs LockSettingsService (and every Settings screen waiting on it). Keep the VINTF
 # declaration but don't start the Trusty service: gbos_soft_gk (gbos.rc above) registers
