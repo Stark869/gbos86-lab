@@ -109,6 +109,29 @@ hash-only diff, it commits and publishes a lab update with the lab key. This reu
 boot) and needs very little new code. But it still makes a lab update, and the PC (or CI holding 4 GB of Google
 partitions and the lab key) must be on.
 
+## 6b. The /data checkpoint: what gbOS86 does today (checked 2026-12-10)
+
+* **Android's checkpoint never runs here.** `stage0_init.sh` mounts `/data` itself: plain ext4 made without the encrypt
+  feature, on GBOS_DATA. `hook.sh`'s fstab overlay then replaces Google's `/data` line with
+  `LABEL=gbos-data-mounted-by-stage0`. So fs_mgr/vold never see `checkpoint=block`, and `vdc checkpoint ...` has nothing
+  to act on.
+* **The kernel has what's needed:** `CONFIG_DM_BOW=y`, `CONFIG_DM_SNAPSHOT=y`, `CONFIG_DM_USER=y`. Stage0 already runs
+  Android's `dmctl` (`stage0_init.sh` `dmctl()`, linear targets for super).
+* **Options:**
+  * **A. Let Android mount `/data` again** (fstab line → GBOS_DATA with `checkpoint=block`; strip `fileencryption`, and
+    strip `formattable`, which would let fs_mgr format a `/data` it cannot mount). Uses Android's own tested code
+    (`vdc checkpoint startCheckpoint/commitChanges`, restore in fs_mgr). Changes the mount path of every laptop, and
+    Android's retry counter must be lined up with `SYSUPDATE_ATTEMPTS`.
+  * **B. dm-bow in stage0** (recommended): only while a set with a new Google build is being tried, stage0 puts a `bow`
+    target over GBOS_DATA, mounts `/data` on it, and starts the checkpoint (`bow/state` 1).
+    * `boot-ok` commits it (`bow/state` 2).
+    * A failed try makes the next stage0 restore the blocks before mounting, with a small static tool: a port of vold's
+      `cp_restoreCheckpoint`, about 200 lines of C. This fits our try/rollback in stage0, and normal starts are unchanged.
+  * **C. dm-snapshot with the COW on GBOSSYS:** rejected. The first start of a new build recompiles apps (GBs of writes),
+    which would not fit.
+* **Test path:** QEMU with our kernel (`kernel/isa_emu_test/run_qemu.py`) and a scratch ext4 image. Write, fail the try,
+  restore, compare hashes. Then the laptop, after a backup of GBOS_DATA.
+
 ## 7. Recommendation
 
 1. **Phase 1 first, in the lab:** about 1-2 weeks of work. In order: Google payload signature check (Java + bc), feed-less
