@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Themed-icon glyph (only its alpha is used; the launcher picks the colours): a laptop with the sync arrows on its screen.
+<!-- Themed-icon glyph, black like Google's own (DocumentsUI: black + alpha); a white glyph comes out inverted on the Googlebook launcher: a laptop with the sync arrows on its screen.
      108dp adaptive-icon canvas, glyph kept inside the central ~56dp. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
@@ -8,13 +8,13 @@
     android:viewportHeight="108">
     <!-- screen -->
     <path
-        android:strokeColor="#FFFFFFFF"
+        android:strokeColor="#FF000000"
         android:strokeWidth="4"
         android:strokeLineJoin="round"
         android:pathData="M36,35 h36 a4,4 0 0 1 4,4 v25 h-44 v-25 a4,4 0 0 1 4,-4 z" />
     <!-- base -->
     <path
-        android:fillColor="#FFFFFFFF"
+        android:fillColor="#FF000000"
         android:pathData="M25,67 h58 v2 a5,5 0 0 1 -5,5 h-48 a5,5 0 0 1 -5,-5 z" />
     <!-- Material "sync" arrows, 24 units scaled to 18, centred on the screen -->
     <group
@@ -23,7 +23,7 @@
         android:scaleX="0.75"
         android:scaleY="0.75">
         <path
-            android:fillColor="#FFFFFFFF"
+            android:fillColor="#FF000000"
             android:pathData="M12,4V1L8,5l4,4V6c3.31,0 6,2.69 6,6 0,1.01 -0.25,1.97 -0.7,2.8l1.46,1.46C19.54,15.03 20,13.57 20,12c0,-4.42 -3.58,-8 -8,-8zM12,18c-3.31,0 -6,-2.69 -6,-6 0,-1.01 0.25,-1.97 0.7,-2.8L5.24,7.74C4.46,8.97 4,10.43 4,12c0,4.42 3.58,8 8,8v3l4,-4 -4,-4v3z" />
     </group>
 </vector>
