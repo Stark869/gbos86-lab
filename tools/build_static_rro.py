@@ -9,7 +9,7 @@ The unsigned aapt2 output used for the rotation overlay was never listed by `cmd
   build_static_rro.py verify APK [--package PKG --priority N --values VALUES.xml [--target android]]
   build_static_rro.py dump   APK
 
-VALUES.xml is an Android res/values file with <bool>, <integer> and <string> items (plain text strings, default
+VALUES.xml is an Android res/values file with <bool>, <integer>, <string> and <string-array> items (plain text strings, default
 configuration only: what a value-only overlay of framework or Settings config needs here). The manifest and resources.arsc are laid out exactly as aapt2 2.19 does
 (verified byte for byte against aapt2's build of sensors/trogdor/display-policy). Entries are stored, with
 resources.arsc 4-byte aligned. Without --key a throwaway RSA-2048 key signs the APK and is discarded: no key
@@ -29,7 +29,13 @@ ATTR_ID = {
     'compileSdkVersionCodename': 0x01010573,
 }
 T_STRING, T_INT_DEC, T_INT_BOOLEAN = 0x03, 0x10, 0x12
-TYPE_ORDER = ['bool', 'integer', 'string']   # aapt2 assigns type ids in its ResourceType order
+T_ARRAY = 'array'          # a string-array: a complex (bag) entry, one map item per string
+TYPE_ORDER = ['array', 'bool', 'integer', 'string']   # aapt2 assigns type ids in its ResourceType order
+TAG_TYPE = {'string-array': 'array', 'bool': 'bool', 'integer': 'integer', 'string': 'string'}
+FLAG_COMPLEX = 0x0001
+
+
+def res_makearray(i): return 0x02000000 | (i & 0xffff)   # ResourceTypes.h Res_MAKEARRAY: an array item's map key
 V2_BLOCK_ID = 0x7109871a
 SIG_RSA_PKCS1_SHA256 = 0x0103
 MAGIC = b'APK Sig Block 42'
@@ -53,10 +59,19 @@ def load_values(path):
     values = {}
     for el in root:
         name = el.get('name')
-        if el.tag not in TYPE_ORDER or not name:
+        if el.tag not in TAG_TYPE or not name:
             raise SystemExit('%s: unsupported item <%s name=%r>' % (path, el.tag, name))
         text = (el.text or '').strip()
-        if el.tag == 'bool':
+        if el.tag == 'string-array':
+            items = []
+            for it in el:
+                if it.tag != 'item' or len(it):
+                    raise SystemExit('%s: string-array %s takes plain <item> strings only' % (path, name))
+                items.append((it.text or '').strip())
+            if not items or text:
+                raise SystemExit('%s: string-array %s needs one or more <item> and no other text' % (path, name))
+            val = (T_ARRAY, items)
+        elif el.tag == 'bool':
             if text not in ('true', 'false'):
                 raise SystemExit('%s: bool %s must be true or false' % (path, name))
             val = (T_INT_BOOLEAN, 0xffffffff if text == 'true' else 0)
@@ -66,9 +81,10 @@ def load_values(path):
             val = (T_STRING, text)          # data: the index of text in the global string pool (build_arsc)
         else:
             val = (T_INT_DEC, parse_int(text) & 0xffffffff)
-        if name in values.setdefault(el.tag, {}):
-            raise SystemExit('%s: duplicate %s/%s' % (path, el.tag, name))
-        values[el.tag][name] = val
+        rtype = TAG_TYPE[el.tag]
+        if name in values.setdefault(rtype, {}):
+            raise SystemExit('%s: duplicate %s/%s' % (path, rtype, name))
+        values[rtype][name] = val
     if not values:
         raise SystemExit('%s: no values' % path)
     return values
@@ -104,8 +120,9 @@ def build_arsc(package, values):
     for t in types:
         for n in sorted(values[t]):
             dtype, data = values[t][n]
-            if dtype == T_STRING and data not in gstrings:
-                gstrings.append(data)
+            for sv in (data if dtype == T_ARRAY else [data] if dtype == T_STRING else []):
+                if sv not in gstrings:
+                    gstrings.append(sv)
     body = b''
     for tid, t in enumerate(types, 1):
         names = sorted(values[t])
@@ -116,9 +133,14 @@ def build_arsc(package, values):
         offsets = []
         for n in names:
             dtype, data = values[t][n]
+            offsets.append(len(entries))
+            if dtype == T_ARRAY:     # ResTable_map_entry (size 16, FLAG_COMPLEX, key, parent 0, count) + ResTable_map items
+                entries += u16(16) + u16(FLAG_COMPLEX) + u32(keys.index(n)) + u32(0) + u32(len(data))
+                for i, sv in enumerate(data):
+                    entries += u32(res_makearray(i)) + u16(8) + b'\0' + bytes([T_STRING]) + u32(gstrings.index(sv))
+                continue
             if dtype == T_STRING:
                 data = gstrings.index(data)
-            offsets.append(len(entries))
             entries += u16(8) + u16(0) + u32(keys.index(n)) + u16(8) + b'\0' + bytes([dtype]) + u32(data)
         start = header_size + 4 * len(names)
         body += u16(0x0201) + u16(header_size) + u32(start + len(entries)) + bytes([tid, 0]) + u16(0) + \

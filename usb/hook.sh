@@ -384,6 +384,36 @@ gbos_settings_updater_entry() {
 }
 gbos_settings_updater_entry
 
+# Lock-screen clock faces: Google's SystemUI loads a plugin on a user build only when its package is in
+# config_pluginAllowlist, and Google's build lists only com.android.systemui, so every clock face the picker offers
+# (/system_ext/priv-app/SystemUIClocks-*) was refused ("Plugin cannot be loaded in production", boot 68) and the lock
+# screen kept the default clock. A static overlay of SystemUI (usb/display/gbos-systemui-clocks.apk,
+# tools/build_systemui_clocks_overlay.sh) adds the 7 clock packages. LOCKSCREEN_CLOCKS=0 skips it. Same /vendor/overlay
+# staging as gbos_settings_updater_entry, after it: that step may already have made the folder a writable tmpfs.
+gbos_systemui_clocks_overlay() {
+  _sc_dir=${NEWROOT:-/new}/vendor/overlay
+  _sc_apk=gbos-systemui-clocks.apk
+  _sc_src=$G/display/$_sc_apk
+  [ "${LOCKSCREEN_CLOCKS:-1}" = 0 ] && { log "hook: lock-screen clock faces left to Google (LOCKSCREEN_CLOCKS=0)"; return 0; }
+  [ -s "$_sc_src" ] || return 0
+  cmp -s "$_sc_src" "$_sc_dir/$_sc_apk" && { log "hook: lock-screen clock overlay in place"; return 0; }
+  if ! { cp "$_sc_src" "$_sc_dir/$_sc_apk.part" 2>/dev/null && mv -f "$_sc_dir/$_sc_apk.part" "$_sc_dir/$_sc_apk"; }; then
+    rm -f "$_sc_dir/$_sc_apk.part" 2>/dev/null
+    if ! { mkdir -p /tmp/vovl && mount --bind "$_sc_dir" /tmp/vovl && mount -t tmpfs -o mode=0755 tmpfs "$_sc_dir"; }; then
+      log "hook: lock-screen clock faces NOT allowed (cannot make /vendor/overlay writable)"; return 1
+    fi
+    for _sc_f in /tmp/vovl/*; do
+      [ -f "$_sc_f" ] || continue
+      touch "$_sc_dir/${_sc_f##*/}" && mount --bind "$_sc_f" "$_sc_dir/${_sc_f##*/}" \
+        || log "hook: lock-screen clock overlay: could not keep the overlay ${_sc_f##*/}"
+    done
+    cp "$_sc_src" "$_sc_dir/$_sc_apk" || { log "hook: lock-screen clock faces NOT allowed (copy failed)"; return 1; }
+  fi
+  chmod 0644 "$_sc_dir/$_sc_apk"
+  log "hook: lock-screen clock faces allowed ($_sc_apk in /vendor/overlay)"
+}
+gbos_systemui_clocks_overlay
+
 # Input devices Android should never open (gbos.cfg IGNORE_INPUT_DEVICES="name, name", exact names from
 # /proc/bus/input/devices). A wireless mouse's receiver often has a full keyboard interface ("2.4G Receiver" 3554:fc06
 # on the Latitude 7320 owner's mouse): Gboard then stays in its physical-keyboard mode and shows no on-screen keyboard,
