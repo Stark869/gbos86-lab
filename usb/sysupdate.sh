@@ -78,6 +78,10 @@ su_free_kb() { # DIR
   if [ -n "$SU_TEST" ] && [ -n "${SYSUPDATE_TEST_FREE_KB:-}" ]; then echo "$SYSUPDATE_TEST_FREE_KB"; return; fi
   df -k "$1" 2>/dev/null | awk 'NR==2{print $4}'
 }
+su_total_kb() { # DIR: the size of its filesystem (the app's GBOSSYS usage bar)
+  if [ -n "$SU_TEST" ] && [ -n "${SYSUPDATE_TEST_TOTAL_KB:-}" ]; then echo "$SYSUPDATE_TEST_TOTAL_KB"; return; fi
+  df -k "$1" 2>/dev/null | awk 'NR==2{print $2}'
+}
 su_kb() { echo $(( ($1 + 1023) / 1024 )); }
 su_efi_free_kb() { # the mounted EFI partition ($EFIMNT); tests set SYSUPDATE_TEST_EFI_SIZE_KB, the size of a pretend partition
   if [ -n "$SU_TEST" ] && [ -n "${SYSUPDATE_TEST_EFI_SIZE_KB:-}" ]; then
@@ -987,6 +991,7 @@ cmd_info() {
   _k=$(su_pub_modulus "$G/sysupdate.pub" 2>/dev/null) && echo "pub=$_k" || echo "pub=none"
   _k=$(su_pub_modulus "$G/report.pub" gbos86-report-key 2>/dev/null) && echo "report_pub=$_k" || echo "report_pub=none"
   echo "free_kb=$(su_free_kb "$G")"
+  echo "total_kb=$(su_total_kb "$G")"
   echo "logs_kb=$(du -sk "$G/logs" 2>/dev/null | cut -f1)"
   if [ -f "$U/state" ]; then echo "pending=$(su_st phase)"; echo "pending_seq=$(su_st seq)"; else echo "pending=none"; fi
   echo "inbox=$(ls "$INBOX" 2>/dev/null | grep '^gbos86-update-' | grep -v '\.part$' | tr '\n' ' ')"

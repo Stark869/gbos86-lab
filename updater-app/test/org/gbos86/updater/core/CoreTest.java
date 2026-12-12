@@ -165,6 +165,24 @@ public class CoreTest {
         check("report: issue link names the report and the file, URL-encoded, no spaces", url.startsWith("https://github.com/owner/repo/issues/new?title=Bug%20report%20gbos86-0123abcd")
                 && url.contains("gbos86-report-0123abcd-202611261200.zip") && !url.contains(" ") && !url.contains("\n"));
 
+        // ---- the main page's PC info, memory and storage cards (SysInfo)
+        SysInfo.Memory mem = SysInfo.memory("MemTotal:       16314916 kB\nMemFree:          812340 kB\nMemAvailable:    9842120 kB\n"
+                + "Buffers:            1024 kB\nCached:          7000000 kB\nSwapTotal:       8157456 kB\nSwapFree:        8000000 kB\nHugePages_Total:       0\n");
+        check("sysinfo: meminfo in bytes, MemAvailable preferred", mem.total == 16314916L * 1024 && mem.available == 9842120L * 1024
+                && mem.used() == (16314916L - 9842120L) * 1024 && mem.swapUsed() == (8157456L - 8000000L) * 1024);
+        check("sysinfo: lines without kB are counted as is", SysInfo.meminfo("HugePages_Total:       7\n").get("HugePages_Total") == 7L);
+        SysInfo.Memory old = SysInfo.memory("MemTotal: 1000 kB\nMemFree: 100 kB\nCached: 300 kB\nBuffers: 50 kB\n");
+        check("sysinfo: without MemAvailable, free + cached + buffers", old.available == 450L * 1024 && Math.abs(old.usedFraction() - 0.55f) < 1e-4);
+        check("sysinfo: empty meminfo gives zeros, no division by zero", SysInfo.memory("").usedFraction() == 0f && SysInfo.memory(null).total == 0);
+        check("sysinfo: Intel cpu name without (R)/(TM)", "11th Gen Intel Core i5-1145G7 @ 2.60GHz".equals(SysInfo.cpuName(
+                "processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: 11th Gen Intel(R) Core(TM) i5-1145G7 @ 2.60GHz\nflags\t\t: fpu\n")));
+        check("sysinfo: ARM uses Hardware before Processor, none gives null", "Qualcomm SM8250".equals(SysInfo.cpuName("Processor\t: AArch64\nHardware\t: Qualcomm SM8250\n"))
+                && "AArch64".equals(SysInfo.cpuName("Processor\t: AArch64\n")) && SysInfo.cpuName("flags: x\n") == null);
+        check("sysinfo: durations", SysInfo.duration(12 * 60000L).equals("12 min") && SysInfo.duration((4 * 60 + 12) * 60000L).equals("4 h 12 min")
+                && SysInfo.duration((3 * 24 + 4) * 3600000L).equals("3 d 4 h"));
+        check("sysinfo: clocks and percent", SysInfo.clock(4400000).equals("4.4 GHz") && SysInfo.clock(800000).equals("800 MHz")
+                && SysInfo.percent(1, 3) == 33 && SysInfo.percent(5, 0) == 0 && SysInfo.percent(9, 4) == 100);
+
         if (fails == 0) System.out.println("CORE_JAVA_PASS");
         else System.out.println(fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);

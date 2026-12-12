@@ -1,7 +1,6 @@
 package org.gbos86.updater;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -10,7 +9,6 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
@@ -51,10 +49,9 @@ final class BootOptions {
 
     private BootOptions(Activity a) {
         this.a = a;
-        card = M3.card(a, 20);
-        card.addView(M3.eyebrow(a, "BOOT OPTIONS"));
+        card = M3.card(a, 24);
         TextView title = M3.titleLarge(a, "Boot options");
-        title.setPadding(0, M3.dp(a, 4), 0, M3.dp(a, 4));
+        title.setPadding(0, 0, 0, M3.dp(a, 4));
         card.addView(title);
         TextView intro = M3.body(a, "Saved in gbos.cfg on this laptop. Changes apply the next time it starts.");
         intro.setPadding(0, 0, 0, M3.dp(a, 8));
@@ -64,19 +61,16 @@ final class BootOptions {
         body.setOrientation(LinearLayout.VERTICAL);
         card.addView(body);
 
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        ViewGroup row = M3.buttonRow(a);
         row.setPadding(0, M3.dp(a, 12), 0, 0);
         save = M3.filledButton(a, "Save", v -> save());
         undo = M3.outlinedButton(a, "Undo changes", v -> draw());
         row.addView(save);
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) save.getLayoutParams();
-        lp.setMarginEnd(M3.dp(a, 10));
-        save.setLayoutParams(lp);
         row.addView(undo);
         card.addView(row);
         msg = M3.bodySmall(a, "");
         msg.setPadding(0, M3.dp(a, 8), 0, 0);
+        msg.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         card.addView(msg);
 
         restartCard = M3.card(a, 16);
@@ -86,7 +80,7 @@ final class BootOptions {
         restartCard.addView(rt);
         TextView rb = M3.bodySmall(a, "The new boot options are used the next time the laptop starts.");
         rb.setTextColor(M3Theme.onWarningContainer(a));
-        rb.setPadding(0, M3.dp(a, 2), 0, M3.dp(a, 8));
+        rb.setPadding(0, M3.dp(a, 4), 0, M3.dp(a, 4));
         restartCard.addView(rb);
         restartCard.addView(M3.tonalButton(a, "Restart now", v -> confirmRestart()));
         restartCard.setVisibility(View.GONE);
@@ -102,7 +96,11 @@ final class BootOptions {
         busy = true;
         refreshButtons();
         body.removeAllViews();
-        body.addView(M3.progressBar(a));
+        android.widget.ProgressBar pb = M3.progressBar(a);
+        pb.setIndeterminate(true);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, M3.dp(a, 4));
+        plp.setMargins(0, M3.dp(a, 8), 0, M3.dp(a, 8));
+        body.addView(pb, plp);
         body.addView(M3.bodySmall(a, "Reading the boot options …"));
         new Thread(() -> {
             String error = null;
@@ -160,8 +158,9 @@ final class BootOptions {
         if (groups.isEmpty()) body.addView(M3.body(a, "There are no boot options for this laptop."));
         boolean first = true;
         for (Map.Entry<String, List<CfgOptions.Option>> g : groups.entrySet()) {
-            TextView eb = M3.eyebrow(a, g.getKey().toUpperCase());
-            eb.setPadding(0, M3.dp(a, first ? 4 : 16), 0, M3.dp(a, 2));
+            TextView eb = M3.eyebrow(a, g.getKey());
+            eb.setAccessibilityHeading(true);
+            eb.setPadding(0, M3.dp(a, first ? 8 : 24), 0, M3.dp(a, 4));
             body.addView(eb);
             first = false;
             for (CfgOptions.Option o : g.getValue()) {
@@ -192,16 +191,12 @@ final class BootOptions {
         if (!bad.isEmpty()) sb.append("\nNot restored (no longer a valid value): ").append(String.join(", ", bad)).append(".");
         TextView b = M3.bodySmall(a, sb.toString());
         b.setTextColor(M3Theme.onWarningContainer(a));
-        b.setPadding(0, M3.dp(a, 4), 0, M3.dp(a, 8));
+        b.setPadding(0, M3.dp(a, 4), 0, M3.dp(a, 4));
         c.addView(b);
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        ViewGroup row = M3.buttonRow(a);
         Button restore = M3.filledButton(a, "Restore", v -> run("cfg-restore", null, "✓ Restored."));
         restore.setEnabled(!busy);
         row.addView(restore);
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) restore.getLayoutParams();
-        lp.setMarginEnd(M3.dp(a, 10));
-        restore.setLayoutParams(lp);
         Button keep = M3.outlinedButton(a, "Keep current", v -> run("cfg-restore-dismiss", null, "Kept the current boot options."));
         keep.setEnabled(!busy);
         row.addView(keep);
@@ -217,22 +212,16 @@ final class BootOptions {
     }
 
     private View control(CfgOptions.Option o, String value) {
-        LinearLayout l = new LinearLayout(a);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setPadding(0, M3.dp(a, 8), 0, M3.dp(a, 4));
         boolean plainSwitch = o.type.equals("switch") && (value.equals(o.on) || value.equals(o.off));
         if (plainSwitch) {
-            CheckBox cb = new CheckBox(a);
-            cb.setText(o.label);
-            cb.setTextSize(15);
-            cb.setTextColor(M3Theme.onSurface(a));
-            cb.setChecked(value.equals(o.on));
-            cb.setOnCheckedChangeListener((b, on) -> changed(o.key, on ? o.on : o.off, null));
-            l.addView(cb);
-            addHelp(l, o, M3.dp(a, 32));
-            return l;
+            return M3.switchTile(a, o.label, value.equals(o.on), o.help,
+                    (sw, on) -> changed(o.key, on ? o.on : o.off, null), null, null);
         }
-        l.addView(M3.titleMedium(a, o.label));
+        LinearLayout l = new LinearLayout(a);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(0, M3.dp(a, 8), 0, M3.dp(a, 8));
+        TextView label = M3.bodyLarge(a, o.label);
+        l.addView(label);
         addHelp(l, o, 0);
         if (o.type.equals("text")) {
             final EditText e = new EditText(a);
@@ -240,12 +229,9 @@ final class BootOptions {
             e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             e.setText(value);
             e.setHint(o.hint);
-            e.setTextColor(M3Theme.onSurface(a));
-            e.setHintTextColor(M3Theme.onSurfaceVariant(a));
-            e.setTextSize(14);
-            int p = M3.dp(a, 12);
-            e.setPadding(p, p, p, p);
-            e.setBackground(M3.roundRectBorder(M3Theme.surfaceContainerHigh(a), M3Theme.outlineVariant(a), M3.dp(a, 1), M3.dp(a, 12)));
+            M3.styleEditText(a, e);
+            e.setId(View.generateViewId());
+            label.setLabelFor(e.getId());
             final TextView err = M3.bodySmall(a, "");
             err.setTextColor(M3Theme.error(a));
             err.setVisibility(View.GONE);
@@ -289,6 +275,7 @@ final class BootOptions {
             @Override public void onItemSelected(AdapterView<?> parent, View v, int pos, long id) { changed(o.key, entries.get(pos)[0], null); }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
+        sp.setContentDescription(o.label);
         l.addView(sp);
         return l;
     }
@@ -296,7 +283,7 @@ final class BootOptions {
     private void addHelp(LinearLayout l, CfgOptions.Option o, int indent) {
         if (o.help.isEmpty()) return;
         TextView h = M3.bodySmall(a, o.help);
-        h.setPadding(indent, M3.dp(a, 2), 0, M3.dp(a, 4));
+        h.setPadding(indent, 0, 0, M3.dp(a, 4));
         l.addView(h);
     }
 
@@ -317,10 +304,8 @@ final class BootOptions {
     }
 
     private void refreshButtons() {
-        save.setEnabled(!busy && parsed != null && !edits.isEmpty() && invalid.isEmpty());
-        undo.setEnabled(!busy && !edits.isEmpty());
-        save.setAlpha(save.isEnabled() ? 1f : 0.5f);
-        undo.setAlpha(undo.isEnabled() ? 1f : 0.5f);
+        M3.setButtonEnabled(save, !busy && parsed != null && !edits.isEmpty() && invalid.isEmpty());
+        M3.setButtonEnabled(undo, !busy && !edits.isEmpty());
     }
 
     // ---------------------------------------------------------------- saving and restarting
@@ -373,24 +358,19 @@ final class BootOptions {
                 parsed = res;
                 draw();
                 msg.setTextColor(M3Theme.success(a));
-                msg.setText(okMsg);
+                M3.symbols(msg, okMsg);
                 if (!action.equals("cfg-restore-dismiss")) restartCard.setVisibility(View.VISIBLE);
             });
         }).start();
     }
 
     private void confirmRestart() {
-        new AlertDialog.Builder(a)
-                .setTitle("Restart the laptop now?")
-                .setMessage("Save your work in other apps first.")
-                .setPositiveButton("Restart", (d, w) -> new Thread(() -> {
-                    try {
-                        Root.call(a, "reboot", null, null);
-                    } catch (Exception e) {
-                        a.runOnUiThread(() -> { msg.setTextColor(M3Theme.error(a)); msg.setText("Restart failed: " + e.getMessage()); });
-                    }
-                }).start())
-                .setNegativeButton("Cancel", null)
-                .show();
+        M3.dialog(a, "Restart the laptop now?", "Save your work in other apps first.", "Restart", () -> new Thread(() -> {
+            try {
+                Root.call(a, "reboot", null, null);
+            } catch (Exception e) {
+                a.runOnUiThread(() -> { msg.setTextColor(M3Theme.error(a)); msg.setText("Restart failed: " + e.getMessage()); });
+            }
+        }).start(), "Cancel");
     }
 }

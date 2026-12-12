@@ -23,7 +23,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight">
+        android:theme="@style/AppTheme">
         <!-- exported: Settings > System > Software update > "gbOS86 updates" opens it (usb/display/gbos-updater-settings.apk) -->
         <activity
             android:name=".MainActivity"

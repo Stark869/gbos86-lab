@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Adaptive launcher icon (Android 8+; minSdk is 30, so always this one). The colour artwork sits inside the 66dp safe zone on white;
-     the monochrome layer is what the launcher tints for themed icons (dark mode / "Themed icons"), like Google's own apps. -->
+<!-- Adaptive launcher icon (Android 8+; minSdk is 30, so always this one). Vector layers, sharp at any density: a tonal background
+     and the laptop-with-sync-arrows foreground, both with light and dark colours (values-night/ic_launcher_colors.xml); the
+     monochrome layer is the same glyph for themed icons, like Google's own apps. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@android:color/white" />
-    <foreground>
-        <inset android:drawable="@mipmap/ic_launcher_art" android:inset="19%" />
-    </foreground>
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
     <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
 </adaptive-icon>

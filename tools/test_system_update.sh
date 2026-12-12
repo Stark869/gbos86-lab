@@ -383,6 +383,8 @@ rm "$G/system.manifest"
 check "audit: no system.manifest (installed from a stick without one) is unknown" "AU | grep -qx 'manifest=none' && AU | grep -qx 'modified=unknown'"
 install_set "$B1"
 check "info: set, seq, key and free space for the app" "SU info '$G' > '$T/info' 2>/dev/null && grep -qx 'seq=100' '$T/info' && grep -q '^pub=[0-9A-F]\{768\}$' '$T/info' && grep -q '^free_kb=[0-9]' '$T/info' && grep -qx 'google_build=16000001' '$T/info' && grep -qx 'pending=none' '$T/info'"
+check "info: total_kb is the partition size, not less than free_kb" "_t=\$(sed -n 's/^total_kb=//p' '$T/info'); _f=\$(sed -n 's/^free_kb=//p' '$T/info'); [ -n \"\$_t\" ] && [ \"\$_t\" -gt 0 ] && [ \"\$_t\" -ge \"\$_f\" ]"
+check "info: SYSUPDATE_TEST_TOTAL_KB sets total_kb in tests" "(export SYSUPDATE_TEST_TOTAL_KB=123456; SU info '$G') 2>/dev/null | grep -qx 'total_kb=123456'"
 echo changed > "$G/firmware/a.bin"; cp -r "$B2" "$T/media/needs"
 check "stage: a delta for a laptop that lacks a file says NEEDS-FILES (exit 3), copies nothing" "SU stage '$T/media/needs' --gbos '$G' > '$T/o' 2>&1; [ \$? = 3 ] && grep -q NEEDS-FILES '$T/o' && [ -z \"\$(ls '$G/update.inbox' 2>/dev/null)\" ]"
 

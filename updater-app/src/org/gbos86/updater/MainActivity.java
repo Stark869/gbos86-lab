@@ -2,10 +2,8 @@ package org.gbos86.updater;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
@@ -19,11 +17,12 @@ import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.gbos86.updater.core.Feed;
+import org.gbos86.updater.core.SysInfo;
 import org.gbos86.updater.core.Util;
+import org.gbos86.updater.ui.Charts;
 import org.gbos86.updater.ui.M3;
 import org.gbos86.updater.ui.M3Theme;
 
@@ -44,9 +43,9 @@ public class MainActivity extends Activity {
     private static final int PICK_FOLDER = 1;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private TextView updateStatusTitle, updateStatusSubtitle, notesView, progressView;
+    private TextView updateStatusTitle, updateStatusSubtitle, updateBadge, notesView, progressView;
     private TextView laptopView, integrityView, integrityBadge, folderView, folderSummaryView;
-    private TextView googleTitle, googleDetail, googleStatus, googleWatch, reportStatus;
+    private TextView googleTitle, googleDetail, googleStatus, googleWatch, reportStatus, actionDesc;
     private android.widget.EditText reportText;
     private Button reportButton, reportIssueButton, reportShareButton;
     private String reportIssueUrl;
@@ -55,7 +54,7 @@ public class MainActivity extends Activity {
     private long finishingSince;
     private Button checkButton, installButton, stopButton, rebootButton;
     private Button auditButton, deepButton, pickButton, stageFolderButton, cancelButton;
-    private ProgressBar bar;
+    private ProgressBar bar, reportBar;
     private LinearLayout notesContainer, folderContainer, actionCard;
 
     private String relPath;
@@ -70,36 +69,46 @@ public class MainActivity extends Activity {
     private boolean visible;
     private boolean wasRunning;
 
+    // PC info, memory and storage cards
+    private TextView pcModel, pcCpu, pcMemory, pcDisplay, pcAndroid, pcKernel, pcUptime, ramSummary, swapText, dataText, sysText;
+    private Charts.Ring ramRing;
+    private Charts.Legend ramUsed, ramFree, ramTotal;
+    private Charts.Bar swapBar, dataBar, sysBar;
+    private LinearLayout swapBox;
+    private long statsAt;
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        M3Theme.applyWindowTheme(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = M3.dp(this, 16);
-        root.setPadding(pad, pad, pad, pad * 2);
+        root.setPadding(0, M3.dp(this, 8), 0, M3.dp(this, 24));
 
-        // ---------------------------------------------------------------- Top App Header: banner, then title and Settings
+        // ---------------------------------------------------------------- Top app bar (fixed, M3.screen), then the banner
+        View appBar = M3.topAppBar(this, "System update", 0, null, null,
+                M3.iconButton(this, R.drawable.ic_settings, "Settings", v -> startActivity(new Intent(this, SettingsActivity.class))));
+
         boolean wide = M3.wide(this);
-        ImageView banner = M3.banner(this, R.drawable.gbos_header, wide ? 4.2f : 2.6f, 20);
-        root.addView(banner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(M3.dp(this, 4), M3.dp(this, 16), 0, M3.dp(this, 16));
-        header.addView(M3.headline(this, "System Update"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-
-        Button settingsBtn = M3.tonalButton(this, "Settings", v -> startActivity(new Intent(this, SettingsActivity.class)));
-        header.addView(settingsBtn);
-        root.addView(header);
+        ImageView banner = M3.banner(this, R.drawable.gbos_header, wide ? 3.8f : 2.3f, 20, wide ? 220 : 170);
+        LinearLayout.LayoutParams banLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        banLp.bottomMargin = M3.dp(this, 16);
+        root.addView(banner, banLp);
 
         // ---------------------------------------------------------------- Hero Card: Updates
-        LinearLayout updateCard = M3.card(this, 20);
-        updateCard.addView(M3.eyebrow(this, "GBOS X86 UPDATES"));
+        LinearLayout updateCard = M3.card(this, 24);
+        LinearLayout updateHeader = new LinearLayout(this);
+        updateHeader.setOrientation(LinearLayout.HORIZONTAL);
+        updateHeader.setGravity(Gravity.CENTER_VERTICAL);
+        updateHeader.addView(M3.eyebrow(this, "gbOS86 updates"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        updateBadge = M3.badge(this, "Checking", M3.BADGE_NEUTRAL);
+        updateHeader.addView(updateBadge);
+        updateCard.addView(updateHeader);
 
         updateStatusTitle = M3.titleLarge(this, "Checking for updates ...");
-        updateStatusTitle.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 2));
+        updateStatusTitle.setPadding(0, M3.dp(this, 8), 0, M3.dp(this, 4));
+        updateStatusTitle.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         updateCard.addView(updateStatusTitle);
 
         updateStatusSubtitle = M3.body(this, "");
@@ -109,26 +118,25 @@ public class MainActivity extends Activity {
         // Notes container
         notesContainer = new LinearLayout(this);
         notesContainer.setOrientation(LinearLayout.VERTICAL);
-        notesContainer.setPadding(M3.dp(this, 12), M3.dp(this, 10), M3.dp(this, 12), M3.dp(this, 10));
+        notesContainer.setPadding(M3.dp(this, 16), M3.dp(this, 12), M3.dp(this, 16), M3.dp(this, 12));
         notesContainer.setBackground(M3.roundRect(M3Theme.surfaceContainerHigh(this), M3.dp(this, 12)));
         LinearLayout.LayoutParams nclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nclp.setMargins(0, M3.dp(this, 10), 0, M3.dp(this, 10));
+        nclp.setMargins(0, M3.dp(this, 12), 0, M3.dp(this, 4));
         notesContainer.setLayoutParams(nclp);
 
-        TextView notesHeader = M3.titleMedium(this, "What's new");
-        notesHeader.setTextSize(14);
+        TextView notesHeader = M3.titleSmall(this, "What's new");
+        notesHeader.setPadding(0, 0, 0, M3.dp(this, 4));
         notesContainer.addView(notesHeader);
 
         notesView = M3.body(this, "");
-        notesView.setTextIsSelectable(true);
         notesContainer.addView(notesView);
         notesContainer.setVisibility(View.GONE);
         updateCard.addView(notesContainer);
 
         // Progress bar and details
         bar = M3.progressBar(this);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, M3.dp(this, 8));
-        blp.setMargins(0, M3.dp(this, 12), 0, M3.dp(this, 6));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, M3.dp(this, 4));
+        blp.setMargins(0, M3.dp(this, 16), 0, M3.dp(this, 8));
         bar.setLayoutParams(blp);
         bar.setVisibility(View.GONE);
         updateCard.addView(bar);
@@ -136,12 +144,12 @@ public class MainActivity extends Activity {
         progressView = M3.bodySmall(this, "");
         progressView.setTypeface(Typeface.MONOSPACE);
         progressView.setTextIsSelectable(true);
+        progressView.setPadding(0, M3.dp(this, 4), 0, 0);
         updateCard.addView(progressView);
 
         // Action Buttons Row inside Hero Card
-        LinearLayout updateActions = new LinearLayout(this);
-        updateActions.setOrientation(LinearLayout.HORIZONTAL);
-        updateActions.setPadding(0, M3.dp(this, 14), 0, 0);
+        ViewGroup updateActions = M3.buttonRow(this);
+        updateActions.setPadding(0, M3.dp(this, 12), 0, 0);
 
         checkButton = M3.tonalButton(this, "Check for updates", v -> refresh(true));
         installButton = M3.filledButton(this, "Download and install", v -> confirmInstall());
@@ -153,20 +161,17 @@ public class MainActivity extends Activity {
         rebootButton.setVisibility(View.GONE);
 
         updateActions.addView(checkButton);
-        addMarginEnd(checkButton, 10);
         updateActions.addView(installButton);
-        addMarginEnd(installButton, 10);
         updateActions.addView(rebootButton);
-        addMarginEnd(rebootButton, 10);
         updateActions.addView(stopButton);
 
         updateCard.addView(updateActions);
 
         // ---------------------------------------------------------------- Card 2: This Laptop & Integrity
-        LinearLayout deviceCard = M3.card(this, 20);
-        deviceCard.addView(M3.eyebrow(this, "THIS LAPTOP"));
+        LinearLayout deviceCard = M3.card(this, 24);
+        deviceCard.addView(M3.eyebrow(this, "This laptop"));
 
-        TextView deviceTitle = M3.titleLarge(this, "Installed System");
+        TextView deviceTitle = M3.titleLarge(this, "Installed system");
         deviceTitle.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 4));
         deviceCard.addView(deviceTitle);
 
@@ -180,7 +185,7 @@ public class MainActivity extends Activity {
         LinearLayout intHeader = new LinearLayout(this);
         intHeader.setOrientation(LinearLayout.HORIZONTAL);
         intHeader.setGravity(Gravity.CENTER_VERTICAL);
-        intHeader.addView(M3.titleMedium(this, "System Integrity"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        intHeader.addView(M3.titleMedium(this, "System integrity"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         integrityBadge = M3.badge(this, "Not checked", M3.BADGE_NEUTRAL);
         intHeader.addView(integrityBadge);
@@ -188,32 +193,28 @@ public class MainActivity extends Activity {
 
         integrityView = M3.bodySmall(this, "");
         integrityView.setTextIsSelectable(true);
-        integrityView.setPadding(0, M3.dp(this, 6), 0, M3.dp(this, 10));
+        integrityView.setPadding(0, M3.dp(this, 8), 0, M3.dp(this, 8));
         deviceCard.addView(integrityView);
 
-        LinearLayout auditRow = new LinearLayout(this);
-        auditRow.setOrientation(LinearLayout.HORIZONTAL);
+        ViewGroup auditRow = M3.buttonRow(this);
         auditButton = M3.outlinedButton(this, "Check for changes", v -> runAudit(false));
         deepButton = M3.outlinedButton(this, "Full check (slower)", v -> runAudit(true));
         auditRow.addView(auditButton);
-        addMarginEnd(auditButton, 10);
         auditRow.addView(deepButton);
         deviceCard.addView(auditRow);
 
-
-
         // ---------------------------------------------------------------- Card: Googlebook OS (Google's system image)
-        LinearLayout googleCard = M3.card(this, 20);
-        googleCard.addView(M3.eyebrow(this, "GOOGLEBOOK OS UPDATE"));
+        LinearLayout googleCard = M3.card(this, 24);
+        googleCard.addView(M3.eyebrow(this, "Googlebook OS update"));
         googleTitle = M3.titleLarge(this, "Googlebook OS");
-        googleTitle.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 2));
+        googleTitle.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 4));
         googleCard.addView(googleTitle);
         googleDetail = M3.bodySmall(this, "Asking the system ...");
-        googleDetail.setTextIsSelectable(true);
         googleCard.addView(googleDetail);
         googleStatus = M3.body(this, "");
         googleStatus.setTextIsSelectable(true);
         googleStatus.setPadding(0, M3.dp(this, 8), 0, 0);
+        googleStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         googleCard.addView(googleStatus);
         // lab: GoogleCheck's last answer (did Google release a newer build than this one?)
         googleWatch = M3.bodySmall(this, "");
@@ -227,14 +228,12 @@ public class MainActivity extends Activity {
         googleDirectView.setPadding(0, M3.dp(this, 8), 0, 0);
         googleDirectView.setVisibility(View.GONE);
         googleCard.addView(googleDirectView);
-        LinearLayout googleActions = new LinearLayout(this);
-        googleActions.setOrientation(LinearLayout.HORIZONTAL);
-        googleActions.setPadding(0, M3.dp(this, 14), 0, 0);
+        ViewGroup googleActions = M3.buttonRow(this);
+        googleActions.setPadding(0, M3.dp(this, 12), 0, 0);
         googleCheckButton = M3.tonalButton(this, "Check for updates", v -> refresh(true));
         googleInstallButton = M3.filledButton(this, "Download and install", v -> confirmInstall());
         googleInstallButton.setVisibility(View.GONE);
         googleActions.addView(googleCheckButton);
-        addMarginEnd(googleCheckButton, 10);
         googleActions.addView(googleInstallButton);
         googleCard.addView(googleActions);
         googleDirectButton = M3.tonalButton(this, "Install from Google", v -> confirmDirect());
@@ -245,8 +244,8 @@ public class MainActivity extends Activity {
         googleCard.addView(directActions);
 
         // ---------------------------------------------------------------- Card: Bug report (docs/bug-report-plan.md)
-        LinearLayout reportCard = M3.card(this, 20);
-        reportCard.addView(M3.eyebrow(this, "BUG REPORT"));
+        LinearLayout reportCard = M3.card(this, 24);
+        reportCard.addView(M3.eyebrow(this, "Bug report"));
         TextView reportTitle = M3.titleLarge(this, "Report a problem");
         reportTitle.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 4));
         reportCard.addView(reportTitle);
@@ -261,20 +260,25 @@ public class MainActivity extends Activity {
         reportText.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         reportText.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(4000)});
-        reportText.setTextSize(14);
-        reportText.setTextColor(M3Theme.onSurface(this));
-        reportText.setHintTextColor(M3Theme.onSurfaceVariant(this));
-        reportText.setBackground(M3.roundRectBorder(M3Theme.surfaceContainerHigh(this), M3Theme.outlineVariant(this), M3.dp(this, 1), M3.dp(this, 12)));
-        reportText.setPadding(M3.dp(this, 12), M3.dp(this, 10), M3.dp(this, 12), M3.dp(this, 10));
+        LinearLayout reportField = M3.textField(this, "Problem description", reportText);
         LinearLayout.LayoutParams rtlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rtlp.setMargins(0, M3.dp(this, 10), 0, M3.dp(this, 4));
-        reportCard.addView(reportText, rtlp);
+        rtlp.setMargins(0, M3.dp(this, 16), 0, M3.dp(this, 8));
+        reportCard.addView(reportField, rtlp);
+
+        reportBar = M3.progressBar(this);
+        reportBar.setIndeterminate(true);
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, M3.dp(this, 4));
+        rblp.setMargins(0, M3.dp(this, 4), 0, M3.dp(this, 8));
+        reportBar.setLayoutParams(rblp);
+        reportBar.setVisibility(View.GONE);
+        reportCard.addView(reportBar);
+
         reportStatus = M3.bodySmall(this, "");
         reportStatus.setTextIsSelectable(true);
+        reportStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         reportCard.addView(reportStatus);
-        LinearLayout reportActions = new LinearLayout(this);
-        reportActions.setOrientation(LinearLayout.HORIZONTAL);
-        reportActions.setPadding(0, M3.dp(this, 10), 0, 0);
+        ViewGroup reportActions = M3.buttonRow(this);
+        reportActions.setPadding(0, M3.dp(this, 8), 0, 0);
         reportButton = M3.filledButton(this, "Generate report", v -> generateReport());
         reportIssueButton = M3.tonalButton(this, "Open GitHub issue", v -> {
             if (reportIssueUrl != null) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(reportIssueUrl)));
@@ -285,102 +289,104 @@ public class MainActivity extends Activity {
         });
         reportShareButton.setVisibility(View.GONE);
         reportActions.addView(reportButton);
-        addMarginEnd(reportButton, 10);
         reportActions.addView(reportIssueButton);
-        addMarginEnd(reportIssueButton, 10);
         reportActions.addView(reportShareButton);
         reportCard.addView(reportActions);
 
         // ---------------------------------------------------------------- Card 3: Install from Folder
-        LinearLayout localCard = M3.card(this, 20);
-        localCard.addView(M3.eyebrow(this, "LOCAL BUNDLE"));
+        LinearLayout localCard = M3.card(this, 24);
+        localCard.addView(M3.eyebrow(this, "Local update"));
 
-        TextView localTitle = M3.titleLarge(this, "Install from folder");
+        TextView localTitle = M3.titleLarge(this, "Install from a folder");
         localTitle.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 4));
         localCard.addView(localTitle);
 
-        TextView localDesc = M3.body(this, "Deploy an update folder (gbos86-update-...) copied to this laptop (for example in Downloads).");
+        TextView localDesc = M3.body(this, "Install an update folder (gbos86-update-...) copied to this laptop, for example in Downloads.");
         localCard.addView(localDesc);
 
         folderContainer = new LinearLayout(this);
         folderContainer.setOrientation(LinearLayout.VERTICAL);
-        folderContainer.setPadding(M3.dp(this, 12), M3.dp(this, 10), M3.dp(this, 12), M3.dp(this, 10));
+        folderContainer.setPadding(M3.dp(this, 16), M3.dp(this, 12), M3.dp(this, 16), M3.dp(this, 12));
         folderContainer.setBackground(M3.roundRect(M3Theme.surfaceContainerHigh(this), M3.dp(this, 12)));
         LinearLayout.LayoutParams fclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fclp.setMargins(0, M3.dp(this, 10), 0, M3.dp(this, 10));
+        fclp.setMargins(0, M3.dp(this, 12), 0, M3.dp(this, 4));
         folderContainer.setLayoutParams(fclp);
 
-        folderView = M3.titleMedium(this, "No folder selected");
-        folderView.setTextSize(14);
+        folderView = M3.titleSmall(this, "No folder selected");
         folderContainer.addView(folderView);
 
         folderSummaryView = M3.bodySmall(this, "");
-        folderSummaryView.setTextIsSelectable(true);
         folderContainer.addView(folderSummaryView);
         folderContainer.setVisibility(View.GONE);
         localCard.addView(folderContainer);
 
-        LinearLayout folderActions = new LinearLayout(this);
-        folderActions.setOrientation(LinearLayout.HORIZONTAL);
-        folderActions.setPadding(0, M3.dp(this, 10), 0, 0);
+        ViewGroup folderActions = M3.buttonRow(this);
+        folderActions.setPadding(0, M3.dp(this, 12), 0, 0);
 
         pickButton = M3.tonalButton(this, "Choose update folder", v ->
                 startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER));
         stageFolderButton = M3.filledButton(this, "Copy to system", v -> confirmStageFolder());
-        stageFolderButton.setEnabled(false);
+        M3.setButtonEnabled(stageFolderButton, false);
 
         folderActions.addView(pickButton);
-        addMarginEnd(pickButton, 10);
         folderActions.addView(stageFolderButton);
         localCard.addView(folderActions);
 
-
-
         // ---------------------------------------------------------------- Card 4: Maintenance
-        actionCard = M3.card(this, 20);
-        actionCard.addView(M3.eyebrow(this, "MAINTENANCE"));
+        actionCard = M3.card(this, 24);
+        actionCard.addView(M3.eyebrow(this, "Maintenance"));
 
-        TextView actionTitle = M3.titleLarge(this, "Remove Pending Updates");
+        TextView actionTitle = M3.titleLarge(this, "Remove waiting updates");
         actionTitle.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 4));
         actionCard.addView(actionTitle);
 
-        TextView actionDesc = M3.body(this, "Discard staged or waiting update files from GBOSSYS's update.inbox.");
+        actionDesc = M3.body(this, "Discard staged or waiting update files from GBOSSYS's update.inbox.");
         actionCard.addView(actionDesc);
 
-        LinearLayout cancelRow = new LinearLayout(this);
-        cancelRow.setOrientation(LinearLayout.HORIZONTAL);
-        cancelRow.setPadding(0, M3.dp(this, 10), 0, 0);
-        cancelButton = M3.dangerButton(this, "Remove waiting updates", v -> simple("cancel"));
+        ViewGroup cancelRow = M3.buttonRow(this);
+        cancelRow.setPadding(0, M3.dp(this, 12), 0, 0);
+        cancelButton = M3.dangerButton(this, "Remove waiting updates", v -> confirmCancel());
         cancelRow.addView(cancelButton);
         actionCard.addView(cancelRow);
 
-        // ---------------------------------------------------------------- Layout: two columns on a laptop screen, one on a narrow window
-        // Left: this laptop (installed system, integrity), local folder, bug report. Right: the gbOS86 update, the Googlebook OS
-        // version, waiting files (the user's layout, 2026-11-26).
+        LinearLayout pcCard = pcInfoCard(), ramCard = ramCard(), diskCard = diskCard();
+
+        // ---------------------------------------------------------------- Layout: two columns on a laptop/tablet screen, one on a narrow window
+        // This PC, RAM and Disk on top (the maintainer's choice, 2026-12-12): a row of three on a laptop, first on a narrow window.
         if (wide) {
+            LinearLayout stats = new LinearLayout(this);
+            stats.setOrientation(LinearLayout.HORIZONTAL);
+            stats.setBaselineAligned(false);
+            View[] top = {pcCard, ramCard, diskCard};
+            for (int k = 0; k < top.length; k++) {
+                // MATCH_PARENT height in a wrap-content row: LinearLayout gives all three the tallest card's height
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
+                if (k < top.length - 1) slp.setMarginEnd(M3.dp(this, 24));   // the same gutter as the two columns below
+                stats.addView(top[k], slp);
+            }
+            LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            stlp.bottomMargin = M3.dp(this, 16);
+            root.addView(stats, stlp);
+
             LinearLayout cols = new LinearLayout(this);
             cols.setOrientation(LinearLayout.HORIZONTAL);
             cols.setBaselineAligned(false);
-            LinearLayout left = column(deviceCard, localCard, reportCard), right = column(updateCard, googleCard, actionCard);
+            LinearLayout left = column(deviceCard, googleCard, actionCard, reportCard), right = column(updateCard, localCard);
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-            llp.setMarginEnd(M3.dp(this, 16));
+            llp.setMarginEnd(M3.dp(this, 24));
             cols.addView(left, llp);
             cols.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
             root.addView(cols);
         } else {
-            for (View card : new View[] {updateCard, googleCard, actionCard, deviceCard, localCard, reportCard}) {
+            for (View card : new View[] {pcCard, ramCard, diskCard, deviceCard, googleCard, actionCard, updateCard, localCard, reportCard}) {
                 root.addView(card);
                 addMarginBottom(card, 16);
             }
+            M3.animateLayout(root);
         }
 
-        // Wrap root in responsive scaffold (max width 1200dp on a wide screen, 720dp otherwise) inside ScrollView
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(M3Theme.surface(this));
-        View scaffold = M3.responsiveScaffold(this, root, wide ? 1200 : 720);
-        scroll.addView(scaffold);
-        setContentView(scroll);
+        // Content up to 1440dp wide on a laptop (two columns), 840dp on a medium window
+        setContentView(M3.screen(this, appBar, root, wide ? 1440 : (M3.medium(this) ? 840 : 600)));
 
         Notifier.channels(this);
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -397,14 +403,8 @@ public class MainActivity extends Activity {
             col.addView(card);
             addMarginBottom(card, 16);
         }
+        M3.animateLayout(col);
         return col;
-    }
-
-    private void addMarginEnd(View v, int dp) {
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
-        if (lp == null) lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMarginEnd(M3.dp(this, dp));
-        v.setLayoutParams(lp);
     }
 
     private void addMarginBottom(View v, int dp) {
@@ -447,24 +447,238 @@ public class MainActivity extends Activity {
         googleInstallButton.setVisibility(!run && decision != null && decision.kind == Updater.Kind.AVAILABLE && decision.needsSuper
                 && !UpdateService.State.done ? View.VISIBLE : View.GONE);
         googleDirectButton.setVisibility(!run && direct != null && !UpdateService.State.done ? View.VISIBLE : View.GONE);
-        googleDirectButton.setEnabled(!busy);
-        for (Button b : new Button[] {checkButton, googleCheckButton, auditButton, deepButton, pickButton, cancelButton, reportButton}) b.setEnabled(!busy && !run);
+        M3.setButtonEnabled(googleDirectButton, !busy);
+        for (Button b : new Button[] {checkButton, googleCheckButton, auditButton, deepButton, pickButton, cancelButton, reportButton})
+            M3.setButtonEnabled(b, !busy && !run);
         // the update is being confirmed in this start (sysupdate.sh boot-ok, a minute after boot_completed): look again until it is
         if (decision != null && decision.kind == Updater.Kind.FINISHING && !busy && System.currentTimeMillis() - finishingSince > 15000) {
             finishingSince = System.currentTimeMillis();
             refresh(false);
         }
-        stageFolderButton.setEnabled(!busy && !run && relPath != null);
+        M3.setButtonEnabled(stageFolderButton, !busy && !run && relPath != null);
 
         if (info != null && (info.pending.equals("none") || info.pending.isEmpty()) && !waiting) {
             actionCard.setVisibility(View.GONE);
         } else {
             actionCard.setVisibility(View.VISIBLE);
+            if (info != null && !info.pending.isEmpty() && !"none".equals(info.pending)) {
+                actionDesc.setText("Waiting in GBOSSYS update.inbox (" + info.pending + "). Discard staged files if you want to cancel this update.");
+            }
         }
 
+        if (System.currentTimeMillis() - statsAt >= 2000) updateStats();
         if (UpdateService.State.done && run != wasRunning) refresh(false);
         wasRunning = run;
         ui.postDelayed(this::tick, 500);
+    }
+
+    // -------------------------------------------------------------------------------- PC info, memory and storage
+    /** This PC: model, processor, memory, display, Android, kernel, uptime. Read as an app (no root); no serial numbers. */
+    private LinearLayout pcInfoCard() {
+        LinearLayout card = M3.card(this, 24);
+        card.addView(M3.eyebrow(this, "This PC"));
+        pcModel = M3.titleLarge(this, model());
+        pcModel.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 8));
+        card.addView(pcModel);
+        pcCpu = infoRow(card, "Processor");
+        pcMemory = infoRow(card, "Memory");
+        pcDisplay = infoRow(card, "Display");
+        pcAndroid = infoRow(card, "Android");
+        pcKernel = infoRow(card, "Kernel");
+        pcUptime = infoRow(card, "Up for");
+
+        String cpu = SysInfo.cpuName(readText("/proc/cpuinfo"));
+        int threads = Runtime.getRuntime().availableProcessors();
+        long maxKhz = Updater.num(readText("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"));
+        pcCpu.setText((cpu != null ? cpu : "Unknown") + "\n" + threads + " threads" + (maxKhz > 0 ? ", up to " + SysInfo.clock(maxKhz) : ""));
+        pcAndroid.setText(android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")");
+        String k = System.getProperty("os.version", "");
+        pcKernel.setText(k.isEmpty() ? "Unknown" : k);
+        android.view.Display d = getDisplay();
+        if (d != null) {
+            android.view.Display.Mode m = d.getMode();
+            pcDisplay.setText(m.getPhysicalWidth() + " × " + m.getPhysicalHeight() + ", " + Math.round(m.getRefreshRate()) + " Hz, "
+                    + getResources().getDisplayMetrics().densityDpi + " dpi");
+        }
+        return card;
+    }
+
+    /** The laptop's maker and model from the firmware (DMI) when the system lets an app read it, else Android's own name. */
+    private static String model() {
+        String vendor = firstLine(readText("/sys/class/dmi/id/sys_vendor")), product = firstLine(readText("/sys/class/dmi/id/product_name"));
+        if (!product.isEmpty()) {
+            if (vendor.toLowerCase(java.util.Locale.ROOT).startsWith("dell")) vendor = "Dell";
+            return (vendor.isEmpty() || product.startsWith(vendor) ? "" : vendor + " ") + product;
+        }
+        String mf = android.os.Build.MANUFACTURER, md = android.os.Build.MODEL;
+        return mf.isEmpty() || md.toLowerCase(java.util.Locale.ROOT).startsWith(mf.toLowerCase(java.util.Locale.ROOT)) ? md
+                : Character.toUpperCase(mf.charAt(0)) + mf.substring(1) + " " + md;
+    }
+
+    /** A label / value line in a card (label 112dp wide, value selectable); returns the value view. */
+    private TextView infoRow(LinearLayout card, String label) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 4));
+        TextView l = M3.body(this, label);
+        l.setTextColor(M3Theme.onSurfaceVariant(this));
+        row.addView(l, new LinearLayout.LayoutParams(M3.dp(this, 112), ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView v = M3.body(this, "…");
+        v.setTextIsSelectable(true);
+        row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(row);
+        return v;
+    }
+
+    /** RAM: a gauge of the share in use, used / available / total, and the compressed swap (zram) as a bar. Updated every 2 s. */
+    private LinearLayout ramCard() {
+        LinearLayout card = M3.card(this, 24);
+        card.addView(M3.eyebrow(this, "Memory"));
+        TextView t = M3.titleLarge(this, "RAM usage");
+        t.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 2));
+        card.addView(t);
+        ramSummary = M3.bodySmall(this, "");
+        ramSummary.setPadding(0, 0, 0, M3.dp(this, 16));
+        card.addView(ramSummary);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        ramRing = new Charts.Ring(this, "in use");
+        LinearLayout.LayoutParams rlp = (LinearLayout.LayoutParams) ramRing.getLayoutParams();
+        rlp.setMarginEnd(M3.dp(this, 24));
+        row.addView(ramRing, rlp);
+        LinearLayout legend = new LinearLayout(this);
+        legend.setOrientation(LinearLayout.VERTICAL);
+        ramUsed = new Charts.Legend(this, M3Theme.primary(this), "Used");
+        ramFree = new Charts.Legend(this, M3Theme.secondaryContainer(this), "Available");
+        ramTotal = new Charts.Legend(this, 0, "Total");
+        legend.addView(ramUsed.view);
+        legend.addView(ramFree.view);
+        legend.addView(ramTotal.view);
+        row.addView(legend, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(row);
+
+        swapBox = new LinearLayout(this);
+        swapBox.setOrientation(LinearLayout.VERTICAL);
+        swapBox.setPadding(0, M3.dp(this, 16), 0, 0);
+        swapBox.addView(M3.titleSmall(this, "Compressed swap (zram)"));
+        swapText = M3.bodySmall(this, "");
+        swapBar = new Charts.Bar(this);
+        LinearLayout.LayoutParams sblp = (LinearLayout.LayoutParams) swapBar.getLayoutParams();
+        sblp.topMargin = M3.dp(this, 8);
+        swapBox.addView(swapBar, sblp);
+        swapText.setPadding(0, M3.dp(this, 8), 0, 0);
+        swapBox.addView(swapText);
+        swapBox.setVisibility(View.GONE);
+        card.addView(swapBox);
+        return card;
+    }
+
+    /** Storage: the apps-and-data partition as a bar (used of total, free), and GBOSSYS's free space from the root service. */
+    private LinearLayout diskCard() {
+        LinearLayout card = M3.card(this, 24);
+        card.addView(M3.eyebrow(this, "Storage"));
+        TextView t = M3.titleLarge(this, "Disk usage");
+        t.setPadding(0, M3.dp(this, 4), 0, M3.dp(this, 12));
+        card.addView(t);
+
+        card.addView(M3.titleSmall(this, "Apps and data"));
+        dataText = M3.bodySmall(this, "");
+        dataBar = new Charts.Bar(this);
+        LinearLayout.LayoutParams dblp = (LinearLayout.LayoutParams) dataBar.getLayoutParams();
+        dblp.setMargins(0, M3.dp(this, 8), 0, 0);
+        card.addView(dataBar, dblp);
+        dataText.setPadding(0, M3.dp(this, 8), 0, 0);
+        card.addView(dataText);
+
+        card.addView(M3.divider(this));
+        card.addView(M3.titleSmall(this, "gbOS86 system (GBOSSYS)"));
+        sysBar = new Charts.Bar(this);
+        LinearLayout.LayoutParams sylp = (LinearLayout.LayoutParams) sysBar.getLayoutParams();
+        sylp.setMargins(0, M3.dp(this, 8), 0, 0);
+        sysBar.setVisibility(View.GONE);   // shown once the root service gives the partition's size
+        card.addView(sysBar, sylp);
+        sysText = M3.bodySmall(this, "Asking the system ...");
+        sysText.setPadding(0, M3.dp(this, 8), 0, 0);
+        card.addView(sysText);
+        return card;
+    }
+
+    /** RAM, swap, the data partition and uptime: cheap reads (a /proc file, statfs), every 2 s while the page shows. */
+    private void updateStats() {
+        statsAt = System.currentTimeMillis();
+        SysInfo.Memory m = SysInfo.memory(readText("/proc/meminfo"));
+        if (m.total > 0) {
+            float f = m.usedFraction();
+            ramRing.setValue(f);
+            ramRing.setContentDescription("Memory " + SysInfo.percent(m.used(), m.total) + "% in use");
+            ramUsed.value.setText(Util.size(m.used()));
+            ramFree.value.setText(Util.size(m.available));
+            ramTotal.value.setText(Util.size(m.total));
+            ramSummary.setText(f >= Charts.HIGH ? "Almost full: close apps you are not using." : Util.size(m.available) + " free for apps");
+            ramSummary.setTextColor(f >= Charts.HIGH ? M3Theme.error(this) : M3Theme.onSurfaceVariant(this));
+            pcMemory.setText(Util.size(m.total) + " usable");
+            if (m.swapTotal > 0) {
+                swapBox.setVisibility(View.VISIBLE);
+                swapBar.setValue(m.swapUsed() / (float) m.swapTotal);
+                swapBar.setContentDescription("Swap " + SysInfo.percent(m.swapUsed(), m.swapTotal) + "% used");
+                swapText.setText(Util.size(m.swapUsed()) + " used of " + Util.size(m.swapTotal));
+            } else {
+                swapBox.setVisibility(View.GONE);
+            }
+        } else {
+            ramSummary.setText("This system does not show its memory to apps.");
+        }
+        try {
+            android.os.StatFs st = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath());
+            long total = st.getTotalBytes(), free = st.getAvailableBytes(), used = Math.max(0, total - free);
+            dataBar.setValue(total > 0 ? used / (float) total : 0f);
+            dataBar.setContentDescription("Apps and data " + SysInfo.percent(used, total) + "% used");
+            dataText.setText(Util.size(used) + " used of " + Util.size(total) + " • " + Util.size(free) + " free");
+        } catch (Exception e) {
+            dataText.setText("Unknown");
+        }
+        pcUptime.setText(SysInfo.duration(android.os.SystemClock.elapsedRealtime()));
+    }
+
+    /**
+     * GBOSSYS from the root service's answer (Updater.info): a usage bar when it gives the partition's size (total_kb, sysupdate.sh
+     * from 2026-12-12), else the free space alone; the boot logs' share either way.
+     */
+    private void showSystemPartition() {
+        Updater.Info i = info;
+        if (i == null || sysText == null) return;
+        if (i.freeKb < 0) { sysText.setText("Free space unknown."); sysBar.setVisibility(View.GONE); return; }
+        String logs = i.logsKb > 0 ? "\nBoot logs use " + Util.size(i.logsKb * 1024) + ". Updates are copied here before the next start."
+                : "\nUpdates are copied here before the next start.";
+        if (i.totalKb > 0 && i.totalKb >= i.freeKb) {
+            long used = i.totalKb - i.freeKb;
+            sysBar.setVisibility(View.VISIBLE);
+            sysBar.setValue(used / (float) i.totalKb);
+            sysBar.setContentDescription("gbOS86 system " + SysInfo.percent(used, i.totalKb) + "% used");
+            sysText.setText(Util.size(used * 1024) + " used of " + Util.size(i.totalKb * 1024) + " • " + Util.size(i.freeKb * 1024) + " free" + logs);
+        } else {
+            sysBar.setVisibility(View.GONE);
+            sysText.setText(Util.size(i.freeKb * 1024) + " free" + logs);
+        }
+    }
+
+    /** A small text file (at most 64 KB), or "" if it cannot be read. */
+    private static String readText(String path) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(path)) {
+            byte[] b = new byte[65536];
+            int n = 0, r;
+            while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
+            return new String(b, 0, n, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String firstLine(String s) {
+        int nl = s.indexOf('\n');
+        return (nl >= 0 ? s.substring(0, nl) : s).trim();
     }
 
     // -------------------------------------------------------------------------------- The Checks
@@ -472,6 +686,7 @@ public class MainActivity extends Activity {
         if (busy) return;
         busy = true;
         if (userAsked) {
+            M3.setBadge(this, updateBadge, "Checking", M3.BADGE_NEUTRAL);
             updateStatusTitle.setText("Checking for updates ...");
             updateStatusSubtitle.setText("");
             googleStatus.setText("Checking for a newer version ...");
@@ -492,19 +707,24 @@ public class MainActivity extends Activity {
                     ui.post(() -> {
                         if (d.kind == Updater.Kind.UP_TO_DATE) {
                             updateStatusTitle.setText("System is up to date");
+                            M3.setBadge(this, updateBadge, "Up to date", M3.BADGE_SUCCESS);
                         } else if (d.kind == Updater.Kind.AVAILABLE) {
                             updateStatusTitle.setText("Update available: " + (f.number() > 0 ? f.label() : "seq " + f.seq));
+                            M3.setBadge(this, updateBadge, "Available", M3.BADGE_PRIMARY);
                         } else if (d.kind == Updater.Kind.WAITING) {
                             updateStatusTitle.setText("Update ready to install");
+                            M3.setBadge(this, updateBadge, "Ready to restart", M3.BADGE_PRIMARY);
                         } else if (d.kind == Updater.Kind.FINISHING) {
                             updateStatusTitle.setText("Finishing the update ...");
+                            M3.setBadge(this, updateBadge, "Confirming", M3.BADGE_NEUTRAL);
                         } else {
-                            updateStatusTitle.setText("System Status");
+                            updateStatusTitle.setText("System status");
+                            M3.setBadge(this, updateBadge, "Status", M3.BADGE_NEUTRAL);
                         }
                         updateStatusSubtitle.setText(d.message);
                         showGoogle(i, f, d);
                         if (!f.notes().isEmpty() && d.kind != Updater.Kind.UP_TO_DATE) {
-                            notesView.setText(String.join("\n• ", f.notes()));
+                            notesView.setText("• " + String.join("\n• ", f.notes()));
                             notesContainer.setVisibility(View.VISIBLE);
                         } else {
                             notesContainer.setVisibility(View.GONE);
@@ -515,6 +735,7 @@ public class MainActivity extends Activity {
                     ui.post(() -> {
                         googleStatus.setText("Could not check for a newer version: " + e.getMessage());
                         updateStatusTitle.setText("Unable to check updates");
+                        M3.setBadge(this, updateBadge, "Check failed", M3.BADGE_WARNING);
                         updateStatusSubtitle.setText(e.getMessage());
                         notesContainer.setVisibility(View.GONE);
                     });
@@ -534,11 +755,13 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     laptopView.setText(e.getMessage());
                     updateStatusTitle.setText("Service unavailable");
+                    M3.setBadge(this, updateBadge, "Unavailable", M3.BADGE_ERROR);
                 });
             } catch (Exception e) {
                 ui.post(() -> {
                     laptopView.setText("Failed: " + e.getMessage());
                     updateStatusTitle.setText("Error");
+                    M3.setBadge(this, updateBadge, "Error", M3.BADGE_ERROR);
                 });
             } finally {
                 busy = false;
@@ -556,7 +779,8 @@ public class MainActivity extends Activity {
         if (!i.hasKey()) sb.append("\n⚠ No update key installed: updates are refused. Update once with the USB stick.");
         if (!"ok".equals(i.hook)) sb.append("\n⚠ Boot hook missing: update once with the USB stick (menu 1).");
         if (!i.last.isEmpty()) sb.append("\nLast result: ").append(i.last);
-        laptopView.setText(sb.toString());
+        M3.symbols(laptopView, sb.toString());
+        showSystemPartition();
         String v = Updater.installedGoogleVersion(i);
         googleTitle.setText("Googlebook OS " + Feed.googleName(v, i.googleBuild));
         googleDetail.setText(v != null ? "Version " + v : "Version unknown");
@@ -589,14 +813,12 @@ public class MainActivity extends Activity {
         afterAudit(() -> {
             Updater.Audit a = audit;
             if (a == null || !a.known() || !"no".equals(a.modified)) {
-                new AlertDialog.Builder(this)
-                        .setTitle("Cannot install from Google")
-                        .setMessage("A direct install keeps every other file of the installed gbOS86 set exactly as it is, and the laptop "
+                M3.dialog(this, R.drawable.ic_warning, "Cannot install from Google",
+                        "A direct install keeps every other file of the installed gbOS86 set exactly as it is, and the laptop "
                                 + "checks that at the restart. This laptop's files " + (a == null ? "could not be checked" : !a.known()
                                 ? "have no usable record" : "differ from their record") + ", so it would be refused. Wait for gbOS86's "
-                                + "update with this build, or update with the USB stick.")
-                        .setPositiveButton("OK", null)
-                        .show();
+                                + "update with this build, or update with the USB stick.",
+                        "OK", null, null);
                 return;
             }
             android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
@@ -612,12 +834,8 @@ public class MainActivity extends Activity {
                     + "• gbOS86 has not tested this build. If it does not finish starting, the previous system comes back by itself "
                     + "(with your data as it was, when the data checkpoint is on).\n"
                     + (metered ? "\n⚠ This network is metered.\n" : "");
-            new AlertDialog.Builder(this)
-                    .setTitle("Install build " + o.to + " from Google?")
-                    .setMessage(msg)
-                    .setPositiveButton("Download and install", (x, y) -> { UpdateService.startDirect(this, o, i); progressView.setText("Starting ..."); })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+            M3.dialog(this, "Install build " + o.to + " from Google?", msg,
+                    "Download and install", () -> { UpdateService.startDirect(this, o, i); progressView.setText("Starting ..."); }, "Cancel");
         });
     }
 
@@ -646,20 +864,14 @@ public class MainActivity extends Activity {
         if (a == null || info == null) return;
         String w = Updater.warning(a);
         String s = Updater.describe(a, info) + (w != null ? "\n\n⚠ " + w : "");
-        integrityView.setText(s);
+        M3.symbols(integrityView, s);
 
         if (w != null) {
-            integrityBadge.setText("⚠ Modified");
-            integrityBadge.setBackground(M3.roundRect(M3Theme.warningContainer(this), M3.dp(this, 12)));
-            integrityBadge.setTextColor(M3Theme.onWarningContainer(this));
+            M3.setBadge(this, integrityBadge, "Modified", M3.BADGE_WARNING);
         } else if ("ok".equals(a.manifest)) {
-            integrityBadge.setText("✓ Verified");
-            integrityBadge.setBackground(M3.roundRect(M3Theme.successContainer(this), M3.dp(this, 12)));
-            integrityBadge.setTextColor(M3Theme.onSuccessContainer(this));
+            M3.setBadge(this, integrityBadge, "Verified", M3.BADGE_SUCCESS);
         } else {
-            integrityBadge.setText("Unknown");
-            integrityBadge.setBackground(M3.roundRect(M3Theme.surfaceContainerHighest(this), M3.dp(this, 12)));
-            integrityBadge.setTextColor(M3Theme.onSurfaceVariant(this));
+            M3.setBadge(this, integrityBadge, "Unknown", M3.BADGE_NEUTRAL);
         }
     }
 
@@ -671,9 +883,7 @@ public class MainActivity extends Activity {
     private void showUnchecked() {
         integrityView.setText("Not checked since the app started. \"Check for changes\" reads every system file; it also runs before an "
                 + "update is installed.");
-        integrityBadge.setText("Not checked");
-        integrityBadge.setBackground(M3.roundRect(M3Theme.surfaceContainerHighest(this), M3.dp(this, 12)));
-        integrityBadge.setTextColor(M3Theme.onSurfaceVariant(this));
+        M3.setBadge(this, integrityBadge, "Not checked", M3.BADGE_NEUTRAL);
     }
 
     /** Runs the modification check first when there is no recent one, then next (on the UI thread), so the install warning is real. */
@@ -681,7 +891,7 @@ public class MainActivity extends Activity {
         if (auditFresh(info)) { next.run(); return; }
         if (busy) return;
         busy = true;
-        integrityBadge.setText("Checking");
+        M3.setBadge(this, integrityBadge, "Checking", M3.BADGE_NEUTRAL);
         integrityView.setText("Checking for modifications before the update ...");
         progressView.setText("Checking this laptop's files before the update ...");
         new Thread(() -> {
@@ -704,16 +914,17 @@ public class MainActivity extends Activity {
     private void runAudit(boolean deep) {
         if (busy) return;
         busy = true;
-        integrityBadge.setText("Auditing ...");
-        integrityBadge.setBackground(M3.roundRect(M3Theme.surfaceContainerHighest(this), M3.dp(this, 12)));
-        integrityBadge.setTextColor(M3Theme.onSurfaceVariant(this));
+        M3.setBadge(this, integrityBadge, "Checking", M3.BADGE_NEUTRAL);
         integrityView.setText(deep ? "Checking every file, including super.img (a minute or two) ..." : "Checking for modifications ...");
         new Thread(() -> {
             try {
                 audit = Updater.audit(this, deep);
                 ui.post(this::showIntegrity);
             } catch (Exception e) {
-                ui.post(() -> integrityView.setText("The check failed: " + e.getMessage()));
+                ui.post(() -> {
+                    M3.setBadge(this, integrityBadge, "Check failed", M3.BADGE_ERROR);
+                    integrityView.setText("The check failed: " + e.getMessage());
+                });
             } finally {
                 busy = false;
             }
@@ -725,20 +936,25 @@ public class MainActivity extends Activity {
         if (busy) return;
         final String text = reportText.getText().toString().trim();
         if (text.length() < 10) {
+            reportStatus.setTextColor(M3Theme.error(this));
             reportStatus.setText("Describe the problem first (a sentence or two).");
             return;
         }
         busy = true;
         reportIssueButton.setVisibility(View.GONE);
         reportShareButton.setVisibility(View.GONE);
+        reportBar.setVisibility(View.VISIBLE);
+        reportStatus.setTextColor(M3Theme.onSurfaceVariant(this));
         reportStatus.setText("Collecting the logs (up to a minute) ...");
         new Thread(() -> {
             String msg;
+            boolean ok = false;
             Report.Made made = null;
             try {
                 Updater.Info i = Updater.info(this);
                 info = i;
                 made = Report.make(this, i, text, body -> ui.post(() -> reportStatus.setText(body)));
+                ok = true;
                 msg = "Saved Download/gbOS86/" + made.fileName + " (" + Util.size(made.size) + ", encrypted).\n"
                         + (made.issueUrl != null ? "Tap Open GitHub issue, sign in, and attach this file before you submit, or Share it "
                                 + "with any app (e-mail, chat, Drive)." : "No update source is set (Settings), so there is no issue page: "
@@ -749,8 +965,11 @@ public class MainActivity extends Activity {
                 busy = false;
             }
             final String m = msg;
+            final boolean succeeded = ok;
             final Report.Made md = made;
             ui.post(() -> {
+                reportBar.setVisibility(View.GONE);
+                reportStatus.setTextColor(succeeded ? M3Theme.onSurfaceVariant(this) : M3Theme.error(this));
                 reportStatus.setText(m);
                 if (md != null && md.issueUrl != null) {
                     reportIssueUrl = md.issueUrl;
@@ -775,12 +994,9 @@ public class MainActivity extends Activity {
         final Updater.Audit a = audit;
         String w = Updater.warning(a);
         if (w != null) {
-            new AlertDialog.Builder(this)
-                    .setTitle("⚠ Modified system")
-                    .setMessage(w + "\n\nInstall the update anyway?")
-                    .setPositiveButton("Install anyway", (x, y) -> { Prefs.setAcceptedWarning(this, Updater.warningCodes(a)); confirmDownload(d); })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+            M3.dialog(this, R.drawable.ic_warning, "Modified system", w + "\n\nInstall the update anyway?",
+                    "Install anyway", () -> { Prefs.setAcceptedWarning(this, Updater.warningCodes(a)); confirmDownload(d); },
+                    "Cancel");
         } else {
             Prefs.setAcceptedWarning(this, null);
             confirmDownload(d);
@@ -808,12 +1024,8 @@ public class MainActivity extends Activity {
                 + "part starts over.\n"
                 + (metered ? "\n⚠ This network is metered (mobile data or a data limit). Several GB will count against it: use Wi-Fi without a limit.\n" : "")
                 + "\nNothing from Google is trusted: every partition and the rebuilt image must match the signed update before it is installed.";
-        new AlertDialog.Builder(this)
-                .setTitle("Large download: about " + Util.size(sup * 2 + git))
-                .setMessage(msg)
-                .setPositiveButton(metered ? "Download anyway" : "Continue", (x, y) -> confirmDownloadNow(d))
-                .setNegativeButton("Cancel", null)
-                .show();
+        M3.dialog(this, "Large download: about " + Util.size(sup * 2 + git), msg,
+                metered ? "Download anyway" : "Continue", () -> confirmDownloadNow(d), "Cancel");
     }
 
     private void confirmDownloadNow(Updater.Decision d) {
@@ -822,21 +1034,18 @@ public class MainActivity extends Activity {
         if (d.needsSuper)
             msg += "\n\nThe new Google build is downloaded from Google and super.img is rebuilt here. Use Wi-Fi; this can take "
                     + "a long time. Keep the laptop plugged in and awake.";
-        new AlertDialog.Builder(this)
-                .setTitle("Download " + d.feed.label() + "?")
-                .setMessage(msg)
-                .setPositiveButton("Download", (x, y) -> { UpdateService.start(this, d); progressView.setText("Starting ..."); })
-                .setNegativeButton("Cancel", null)
-                .show();
+        M3.dialog(this, "Download " + d.feed.label() + "?", msg,
+                "Download", () -> { UpdateService.start(this, d); progressView.setText("Starting ..."); }, "Cancel");
     }
 
     private void confirmReboot() {
-        new AlertDialog.Builder(this)
-                .setTitle("Restart now?")
-                .setMessage("The waiting update is checked and installed while the laptop starts. Save your work first.")
-                .setPositiveButton("Restart", (x, y) -> simple("reboot"))
-                .setNegativeButton("Cancel", null)
-                .show();
+        M3.dialog(this, "Restart now?", "The waiting update is checked and installed while the laptop starts. Save your work first.",
+                "Restart", () -> simple("reboot"), "Cancel");
+    }
+
+    private void confirmCancel() {
+        M3.dialog(this, "Remove waiting updates?", "This discards any staged update files waiting in GBOSSYS's update.inbox.",
+                "Remove", () -> simple("cancel"), "Keep");
     }
 
     private void simple(String action) {
@@ -893,14 +1102,14 @@ public class MainActivity extends Activity {
         folderContainer.setVisibility(View.VISIBLE);
         folderView.setText(rel);
         folderSummaryView.setText(summary + "\n(Signature and files will be verified before staging and switch)");
-        stageFolderButton.setEnabled(true);
+        M3.setButtonEnabled(stageFolderButton, true);
     }
 
     private void showFolderError(String error) {
         folderContainer.setVisibility(View.VISIBLE);
         folderView.setText("Invalid update folder");
         folderSummaryView.setText(error);
-        stageFolderButton.setEnabled(false);
+        M3.setButtonEnabled(stageFolderButton, false);
     }
 
     private String readManifestSummary(Uri manifest) throws Exception {
@@ -929,13 +1138,12 @@ public class MainActivity extends Activity {
         if (relPath == null) return;
         final List<String> codes = Updater.warningCodes(audit);
         String w = Updater.warning(audit);
-        new AlertDialog.Builder(this)
-                .setTitle(w != null ? "⚠ Modified system" : "Copy this update?")
-                .setMessage((w != null ? w + "\n\n" : "") + "It is copied to the system partition now and installed at the next restart. "
-                        + "Your apps and data are kept.")
-                .setPositiveButton(w != null ? "Copy anyway" : "Copy", (x, y) -> stageFolder(codes.isEmpty() ? null : String.join(",", codes)))
-                .setNegativeButton("Cancel", null)
-                .show();
+        M3.dialog(this, w != null ? R.drawable.ic_warning : 0, w != null ? "Modified system" : "Copy this update?",
+                (w != null ? w + "\n\n" : "") + "It is copied to the system partition now and installed at the next restart. "
+                        + "Your apps and data are kept.",
+                w != null ? "Copy anyway" : "Copy",
+                () -> stageFolder(codes.isEmpty() ? null : String.join(",", codes)),
+                "Cancel");
     }
 
     private void stageFolder(final String accepted) {
