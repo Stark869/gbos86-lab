@@ -56,5 +56,11 @@ Left out in phase 1: handing a USB drive to a container (needs the hidden Storag
 4. Lab update; on the laptop: install Debian, open a shell (network, home folder = Android storage).
 5. PcWayland (GUI apps), same pattern.
 
+Phase 2 (PcWayland, 0467925) needs, beyond the phase 1 pattern: libwayland-server, libffi and libxkbcommon built with
+the NDK (more source downloads); `vndk/hardware_buffer.h` / `AHardwareBuffer_getNativeHandle` and `cutils/native_handle.h`,
+which an app's linker namespace does not offer (the dmabuf of a Linux window has to reach a SurfaceControl another
+way); hidden Java APIs (`ScreenCaptureInternal`, `InputManager` internals) that only a platform app reaches. About 9.3 k
+lines Kotlin and 3.4 k lines C. Plan it after phase 1 works on the laptop.
+
 Open questions for the laptop: container network on Google's netd (uids from 2,000,000,000), cgroup v2 layout,
 `/dev/fuse` permissions (CapivaOS sets 0666 in ueventd).
