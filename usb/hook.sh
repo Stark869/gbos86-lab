@@ -1392,6 +1392,13 @@ fi
     GBOS_SLEEPDIAG_START="    start gbos_sleepdiag"
     log "hook: sleep diagnostics queued (sleep.txt)"
   fi
+  # usb/lockscreen_diag.sh, log logs/boot-N/lockscreen.txt: the lock-screen clock setting per user, the clock plugins and
+  # SystemUI's clock state, at the start and after each change for 30 min. LOCKSCREEN_DIAG=0 = off.
+  GBOS_LOCKSCREEN_DIAG_START=
+  if [ "${LOCKSCREEN_DIAG:-1}" != 0 ] && [ -f "$G/lockscreen_diag.sh" ]; then
+    GBOS_LOCKSCREEN_DIAG_START="    start gbos_lockscreen_diag"
+    log "hook: lock-screen diagnostics queued (lockscreen.txt)"
+  fi
   # Button key log (gbos_keylog in hwdetect.sh, logs/boot-N/keys.txt): button devices and power/volume/mute keys only. KEY_LOG=0 = off.
   GBOS_KEYLOG_START=
   if [ "${KEY_LOG:-1}" != 0 ] && [ -f "$G/hwdetect.sh" ]; then
@@ -1546,6 +1553,13 @@ service gbos_sleepdiag /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstal
     oneshot
     disabled
 
+service gbos_lockscreen_diag /system/bin/sh /postinstall/gbos/lockscreen_diag.sh /postinstall/gbos/logs/boot-$N/lockscreen.txt
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
 # Phone Hub flags and settings in Android's /data (usb/phonehub_fix.sh), polls up to 30 min for a signed-in user.
 service gbos_phonehub_fix /system/bin/sh /postinstall/gbos/phonehub_fix.sh /postinstall/gbos /postinstall/gbos/logs/boot-$N/phonehub-fix.txt
     user root
@@ -1623,6 +1637,7 @@ $SKIPSETUP_START
     start gbos_powerdiag
     start gbos_sensordiag
 $GBOS_SLEEPDIAG_START
+$GBOS_LOCKSCREEN_DIAG_START
 $GBOS_KEYLOG_START
 $GBOS_PENLOG_START
 $GBOS_POWERBTN_START
