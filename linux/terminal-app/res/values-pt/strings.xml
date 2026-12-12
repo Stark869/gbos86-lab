@@ -101,4 +101,24 @@
     <string name="feature_kvm_missing">Este PC não tem KVM.</string>
     <string name="feature_vpn">Contêineres usam a VPN</string>
     <string name="feature_screen_reader">Iniciar o Orca com cada contêiner</string>
+    <!-- gbOS86 restyle -->
+    <string name="container_release">%1$s %2$s</string>
+    <string name="home_empty_title">Linux no gbOS86</string>
+    <string name="home_empty_text">Instale uma distribuição para ter um terminal Linux e os apps dela em janelas.</string>
+    <plurals name="home_count">
+        <item quantity="one">%1$d contêiner Linux</item>
+        <item quantity="many">%1$d contêineres Linux</item>
+        <item quantity="other">%1$d contêineres Linux</item>
+    </plurals>
+    <string name="home_running">%1$d de %2$d em execução</string>
+    <string name="action_more">Mais</string>
+    <string name="action_home">Contêineres</string>
+    <string name="action_terminals">Terminais abertos</string>
+    <string name="stats_memory_label">Memória</string>
+    <string name="stats_cpu_label">CPU</string>
+    <string name="stats_processes_label">Processos</string>
+    <string name="stats_disk_label">Disco</string>
+    <string name="install_new">Novo contêiner</string>
+    <string name="install_progress">Instalando</string>
+    <string name="install_failed_title">Falha na instalação</string>
 </resources>

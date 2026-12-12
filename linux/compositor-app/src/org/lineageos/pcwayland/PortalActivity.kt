@@ -1,12 +1,12 @@
 package org.lineageos.pcwayland
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import org.gbos86.ui.M3
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.print.PageRange
@@ -99,13 +99,12 @@ class PortalActivity : Activity() {
     }
 
     private fun ask(request: PortalRequest.Access) {
-        AlertDialog.Builder(this)
-            .setTitle(request.title)
-            .setMessage(listOf(request.subtitle, request.body).filter { it.isNotBlank() }.joinToString("\n\n"))
-            .setPositiveButton(request.grantLabel.ifEmpty { getString(R.string.portal_access_grant) }) { _, _ -> answer(true) }
-            .setNegativeButton(request.denyLabel.ifEmpty { getString(R.string.portal_access_deny) }) { _, _ -> answer(false) }
-            .setOnDismissListener { finish() }
-            .show()
+        // gbOS86: the Updater's MD3 dialog. Deny, Back or a tap outside close it: onDestroy answers false.
+        M3.dialog(
+            this, request.title, listOf(request.subtitle, request.body).filter { it.isNotBlank() }.joinToString("\n\n"),
+            request.grantLabel.ifEmpty { getString(R.string.portal_access_grant) }, { answer(true) },
+            request.denyLabel.ifEmpty { getString(R.string.portal_access_deny) },
+        ).setOnDismissListener { finish() }
     }
 
     // The print dialog belongs to this activity: it ends when the print framework is done with the PDF.

@@ -628,12 +628,15 @@ public final class M3 {
     }
 
     // -------------------------------------------------------------------------------- Dialogs
-    public static void dialog(Activity a, String title, String message, String posLabel, final Runnable onPos, String negLabel) {
-        dialog(a, 0, title, message, posLabel, onPos, negLabel);
+    public static AlertDialog dialog(Activity a, String title, String message, String posLabel, final Runnable onPos, String negLabel) {
+        return dialog(a, 0, title, message, posLabel, onPos, negLabel);
     }
 
-    /** MD3 basic dialog (280-560dp wide, extra-large corners, surfaceContainerHigh); with an icon, icon and title are centered. */
-    public static void dialog(Activity a, int iconRes, String title, String message, String posLabel, final Runnable onPos, String negLabel) {
+    /**
+     * MD3 basic dialog (280-560dp wide, extra-large corners, surfaceContainerHigh); with an icon, icon and title are centered.
+     * Returns the shown dialog (for a dismiss listener).
+     */
+    public static AlertDialog dialog(Activity a, int iconRes, String title, String message, String posLabel, final Runnable onPos, String negLabel) {
         LinearLayout root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
         int p = dp(a, 24);
@@ -691,6 +694,7 @@ public final class M3 {
             int w = Math.max(280, Math.min(560, screen - 48));
             dlg.getWindow().setLayout(dp(a, w), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+        return dlg;
     }
 
     // -------------------------------------------------------------------------------- Typography (MD3 type scale)

@@ -9,12 +9,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,7 +49,6 @@ fun InstallPage(ui: TerminalUi, viewModel: TerminalViewModel) {
     var name by remember { mutableStateOf("") }
     InstallFailureDialog(ui.install, viewModel::onInstallFailureShown)
     Page {
-        item { Text(stringResource(R.string.install_title), style = MaterialTheme.typography.headlineSmall) }
         (ui.install as? InstallState.Running)?.let { running ->
             item { InstallProgress(running) }
             return@Page
@@ -68,30 +71,34 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogItems(
 ) {
     when (catalog) {
         Catalog.Loading -> item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator()
-                Text(stringResource(R.string.install_loading))
+            GbosCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                    Supporting(stringResource(R.string.install_loading))
+                }
             }
         }
         Catalog.Failed -> item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.install_list_failed))
-                OutlinedButton(onClick = viewModel::showInstall) { Text(stringResource(R.string.action_retry)) }
+            GbosCard {
+                Supporting(stringResource(R.string.install_list_failed))
+                FilledTonalButton(onClick = viewModel::showInstall) { Text(stringResource(R.string.action_retry)) }
             }
         }
         is Catalog.Loaded -> items(catalog.groups, key = { it.distro }) { DistroCard(it, onChoose) }
     }
 }
 
+/** A distribution: its avatar and name, then one chip per release. */
 @Composable
 private fun DistroCard(group: DistroGroup, onChoose: (DistroImage) -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    GbosCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            DistroAvatar(group.distro)
             Text(group.distro, style = MaterialTheme.typography.titleMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                group.images.forEach { image ->
-                    FilterChip(selected = false, onClick = { onChoose(image) }, label = { Text(image.release) })
-                }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            group.images.forEach { image ->
+                SuggestionChip(onClick = { onChoose(image) }, label = { Text(image.release) }, shape = CircleShape)
             }
         }
     }
@@ -100,8 +107,14 @@ private fun DistroCard(group: DistroGroup, onChoose: (DistroImage) -> Unit) {
 @Composable
 private fun NameForm(image: DistroImage, name: String, ui: TerminalUi, onName: (String) -> Unit, onInstall: () -> Unit, onBack: () -> Unit) {
     val problem = findNameProblem(name, ui.containers.map { it.name }.toSet())
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(R.string.install_chosen, image.distro, image.release), style = MaterialTheme.typography.titleMedium)
+    GbosCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            DistroAvatar(image.distro, size = 48.dp)
+            Column {
+                Eyebrow(stringResource(R.string.install_new))
+                Text(stringResource(R.string.install_chosen, image.distro, image.release), style = MaterialTheme.typography.titleLarge)
+            }
+        }
         OutlinedTextField(
             value = name,
             onValueChange = onName,
@@ -109,18 +122,20 @@ private fun NameForm(image: DistroImage, name: String, ui: TerminalUi, onName: (
             isError = problem != null,
             supportingText = { problem?.let { Text(stringResource(it)) } },
             singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onInstall, enabled = problem == null) { Text(stringResource(R.string.install_button)) }
-            OutlinedButton(onClick = onBack) { Text(stringResource(R.string.action_back)) }
+            TextButton(onClick = onBack) { Text(stringResource(R.string.action_back)) }
         }
     }
 }
 
 @Composable
 private fun InstallProgress(running: InstallState.Running) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(running.name, style = MaterialTheme.typography.titleMedium)
+    GbosCard {
+        Eyebrow(stringResource(R.string.install_progress))
+        Text(running.name, style = MaterialTheme.typography.titleLarge)
         when (val step = running.step) {
             is InstallStep.Downloading -> {
                 Text(stringResource(R.string.install_downloading, Formats.formatBytes(step.done), Formats.formatBytes(step.total.coerceAtLeast(step.done))))
@@ -145,6 +160,8 @@ private fun InstallFailureDialog(install: InstallState?, onDismiss: () -> Unit) 
     val failed = install as? InstallState.Failed ?: return
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.ErrorOutline, null) },
+        title = { Text(stringResource(R.string.install_failed_title)) },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_ok)) } },
         text = { Text(stringResource(INSTALL_FAILURE_TEXTS.getValue(failed.failure))) },
     )

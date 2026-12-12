@@ -97,7 +97,7 @@ fun TerminalView(tab: TerminalTab, onSize: (Int, Int) -> Unit, onShortcut: (Shor
     }
     val metrics = remember(paint) { CellMetrics(paint) }
     val colors = MaterialTheme.colorScheme
-    val palette = Palette(colors.onSurface.toArgb(), colors.surface.toArgb(), (colors.primary.toArgb() and 0x00FFFFFF) or (SELECTION_ALPHA shl 24),
+    val palette = Palette(colors.onSurface.toArgb(), colors.surfaceContainerLowest.toArgb(), (colors.primary.toArgb() and 0x00FFFFFF) or (SELECTION_ALPHA shl 24),
         PALETTES.getValue(isSystemInDarkTheme()))
     val focus = remember { FocusRequester() }
     val context = LocalContext.current

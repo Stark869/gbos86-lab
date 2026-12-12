@@ -5,20 +5,37 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,7 +46,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -46,20 +65,6 @@ import org.lineageos.pcterminal.core.ContainerState
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.Names
 
-private val PAGE_MAX_WIDTH = 960.dp
-private val PAGE_PADDING = PaddingValues(horizontal = 32.dp, vertical = 16.dp)
-
-/** A centered column, as wide as the window up to [PAGE_MAX_WIDTH]. */
-@Composable
-fun Page(content: LazyListScope.() -> Unit) {
-    LazyColumn(
-        Modifier.widthIn(max = PAGE_MAX_WIDTH).fillMaxHeight().fillMaxWidth(),
-        contentPadding = PAGE_PADDING,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        content = content,
-    )
-}
-
 @Composable
 fun ErrorBanner(error: ContainerError?, onDismiss: () -> Unit) {
     error ?: return
@@ -70,44 +75,82 @@ fun ErrorBanner(error: ContainerError?, onDismiss: () -> Unit) {
     )
 }
 
-private val STATE_TEXTS = mapOf(ContainerState.RUNNING to R.string.state_running, ContainerState.STOPPED to R.string.state_stopped)
-
+/** A container's leading row: its distribution's avatar, its name and release, its state. */
 @Composable
 private fun ContainerHeader(container: Container) {
-    Text(container.name, style = MaterialTheme.typography.titleMedium)
-    Text(
-        stringResource(R.string.container_summary, container.distro, container.release, stringResource(STATE_TEXTS.getValue(container.state))),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        DistroAvatar(container.distro)
+        Column(Modifier.weight(1f)) {
+            Text(container.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Supporting(stringResource(R.string.container_release, container.distro, container.release))
+        }
+        StateBadge(container.state == ContainerState.RUNNING)
+    }
 }
 
-// ---- picker ----------------------------------------------------------------------------------
+// ---- home ------------------------------------------------------------------------------------
 
+/** Home: a summary card, then one row per container to open its shell. */
 @Composable
 fun PickerPage(ui: TerminalUi, viewModel: TerminalViewModel) {
     ErrorBanner(ui.error, viewModel::onErrorShown)
     Page {
-        item { Text(stringResource(R.string.picker_title), style = MaterialTheme.typography.headlineSmall) }
-        if (ui.containers.isEmpty()) item { Text(stringResource(R.string.manage_empty)) }
+        item { HomeHero(ui, viewModel) }
+        if (ui.containers.isNotEmpty()) item { SectionHeader(stringResource(R.string.manage_title)) }
         items(ui.containers, key = { it.name }) { container ->
-            Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { ContainerHeader(container) }
-                    Button(onClick = { viewModel.openShell(container.name, asRoot = false) }, enabled = container.name !in ui.busy) {
-                        Text(stringResource(R.string.action_open))
-                    }
+            val isBusy = container.name in ui.busy
+            Surface(
+                onClick = { viewModel.openShell(container.name, asRoot = false) },
+                enabled = !isBusy,
+                shape = CardShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { ContainerHeader(container) }
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowForward, stringResource(R.string.action_open),
+                        Modifier.padding(start = 12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = viewModel::showInstall) { Text(stringResource(R.string.action_install)) }
-                OutlinedButton(onClick = { viewModel.show(org.lineageos.pcterminal.Page.MANAGE) }) { Text(stringResource(R.string.action_manage)) }
-                OutlinedButton(onClick = viewModel::showDevices) { Text(stringResource(R.string.action_devices)) }
-                if (ui.canOpenAndroidShell) {
-                    OutlinedButton(onClick = viewModel::openAndroidShell) { Text(stringResource(R.string.action_android_shell)) }
+        if (ui.canOpenAndroidShell) {
+            item {
+                OutlinedButton(onClick = viewModel::openAndroidShell) {
+                    Icon(Icons.Outlined.Android, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_android_shell))
                 }
+            }
+        }
+    }
+}
+
+/** The top of home: what this is, how many containers run, and the way to add one. */
+@Composable
+private fun HomeHero(ui: TerminalUi, viewModel: TerminalViewModel) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = scheme.primaryContainer, contentColor = scheme.onPrimaryContainer) {
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.Terminal, null, Modifier.size(32.dp))
+            val running = ui.containers.count { it.state == ContainerState.RUNNING }
+            Text(
+                if (ui.containers.isEmpty()) stringResource(R.string.home_empty_title)
+                else pluralStringResource(R.plurals.home_count, ui.containers.size, ui.containers.size),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            Text(
+                if (ui.containers.isEmpty()) stringResource(R.string.home_empty_text)
+                else stringResource(R.string.home_running, running, ui.containers.size),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(4.dp))
+            Button(onClick = viewModel::showInstall) {
+                Icon(Icons.Outlined.Download, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.action_install))
             }
         }
     }
@@ -135,8 +178,7 @@ fun ManagePage(ui: TerminalUi, viewModel: TerminalViewModel) {
     }
     ErrorBanner(ui.error, viewModel::onErrorShown)
     Page {
-        item { Text(stringResource(R.string.manage_title), style = MaterialTheme.typography.headlineSmall) }
-        if (ui.containers.isEmpty()) item { Text(stringResource(R.string.manage_empty)) }
+        if (ui.containers.isEmpty()) item { GbosCard { Supporting(stringResource(R.string.manage_empty)) } }
         items(ui.containers, key = { it.name }) { container ->
             ManageCard(
                 container, ui.usage[container.name], container.name in ui.busy || ui.backup != null, viewModel, onDialog = { dialog = it },
@@ -147,7 +189,9 @@ fun ManagePage(ui: TerminalUi, viewModel: TerminalViewModel) {
             )
         }
         item {
-            OutlinedButton(onClick = { restoreLauncher.launch(arrayOf("*/*")) }, enabled = ui.backup == null) {
+            FilledTonalButton(onClick = { restoreLauncher.launch(arrayOf("*/*")) }, enabled = ui.backup == null) {
+                Icon(Icons.Outlined.Restore, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.action_restore))
             }
         }
@@ -171,25 +215,46 @@ private fun ManageCard(
     onBackup: () -> Unit,
 ) {
     val isRunning = container.state == ContainerState.RUNNING
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ContainerHeader(container)
-            usage?.let { UsageLine(it) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    GbosCard {
+        ContainerHeader(container)
+        usage?.let { UsageTiles(it) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { viewModel.openShell(container.name, asRoot = false) }, enabled = !isBusy) { Text(stringResource(R.string.action_open)) }
-                OutlinedButton(onClick = { viewModel.openShell(container.name, asRoot = true) }, enabled = !isBusy) {
+                FilledTonalButton(onClick = { viewModel.openShell(container.name, asRoot = true) }, enabled = !isBusy) {
                     Text(stringResource(R.string.action_open_root))
                 }
                 val toggle = if (isRunning) viewModel::stop else viewModel::start
                 OutlinedButton(onClick = { toggle(container.name) }, enabled = !isBusy) {
                     Text(stringResource(if (isRunning) R.string.action_stop else R.string.action_start))
                 }
-                OutlinedButton(onClick = { onDialog(Dialog.Rename(container.name)) }, enabled = !isBusy && !isRunning) {
-                    Text(stringResource(R.string.action_rename))
-                }
-                OutlinedButton(onClick = onBackup, enabled = !isBusy && !isRunning) { Text(stringResource(R.string.action_backup)) }
-                OutlinedButton(onClick = { onDialog(Dialog.Delete(container.name)) }, enabled = !isBusy) { Text(stringResource(R.string.action_delete)) }
             }
+            MoreMenu(isBusy, isRunning, onRename = { onDialog(Dialog.Rename(container.name)) }, onBackup = onBackup,
+                onDelete = { onDialog(Dialog.Delete(container.name)) })
+        }
+    }
+}
+
+/** The rarer actions of a container behind a "more" button: rename and back up (stopped only), delete. */
+@Composable
+private fun MoreMenu(isBusy: Boolean, isRunning: Boolean, onRename: () -> Unit, onBackup: () -> Unit, onDelete: () -> Unit) {
+    var isOpen by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { isOpen = true }, enabled = !isBusy) { Icon(Icons.Default.MoreVert, stringResource(R.string.action_more)) }
+        DropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
+            val pick = { run: () -> Unit -> { isOpen = false; run() } }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_rename)) }, onClick = pick(onRename), enabled = !isRunning,
+                leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_backup)) }, onClick = pick(onBackup), enabled = !isRunning,
+                leadingIcon = { Icon(Icons.Outlined.Archive, null) },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) }, onClick = pick(onDelete),
+                leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
+            )
         }
     }
 }
@@ -244,28 +309,33 @@ private fun RestoreDialog(dialog: Dialog.Restore, ui: TerminalUi, onConfirm: (St
     )
 }
 
+/** Memory, CPU, processes and disk as four small tiles (what the daemon reports). */
 @Composable
-private fun UsageLine(usage: Usage) {
-    val parts = listOfNotNull(
-        usage.memoryBytes?.let { stringResource(R.string.stats_memory, Formats.formatBytes(it)) },
-        usage.cpuPercent?.let { stringResource(R.string.stats_cpu, String.format(Locale.getDefault(), "%.0f%%", it)) },
-        usage.pids?.let { stringResource(R.string.stats_processes, it.toInt()) },
-        usage.diskBytes?.let { stringResource(R.string.stats_disk, Formats.formatBytes(it)) },
+private fun UsageTiles(usage: Usage) {
+    val tiles = listOfNotNull(
+        usage.memoryBytes?.let { R.string.stats_memory_label to Formats.formatBytes(it) },
+        usage.cpuPercent?.let { R.string.stats_cpu_label to String.format(Locale.getDefault(), "%.0f%%", it) },
+        usage.pids?.let { R.string.stats_processes_label to it.toString() },
+        usage.diskBytes?.let { R.string.stats_disk_label to Formats.formatBytes(it) },
     )
-    Text(parts.joinToString("   "), style = MaterialTheme.typography.bodySmall)
+    if (tiles.isEmpty()) return
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        tiles.forEach { (label, value) -> StatTile(stringResource(label), value, Modifier.weight(1f)) }
+    }
 }
 
 @Composable
 private fun DeleteDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.Delete, null) },
         title = { Text(stringResource(R.string.delete_title, name)) },
         text = { Text(stringResource(R.string.delete_text)) },
         confirmButton = {
-            TextButton(onClick = {
+            Button(onClick = {
                 onConfirm()
                 onDismiss()
-            }) { Text(stringResource(R.string.action_delete)) }
+            }, colors = dangerButtonColors()) { Text(stringResource(R.string.action_delete)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
