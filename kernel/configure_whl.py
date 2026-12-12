@@ -132,6 +132,9 @@ _m('DELL_LAPTOP', 'DELL_WMI', 'DELL_SMBIOS', 'DELL_WMI_DESCRIPTOR', 'THINKPAD_AC
    'FUJITSU_LAPTOP', 'PANASONIC_LAPTOP', 'LG_LAPTOP', 'INTEL_HID_EVENT', 'INTEL_VBTN', 'INTEL_WMI_SBL_FW_UPDATE',
    'INTEL_PMC_CORE', 'INT3400_THERMAL', 'INT340X_THERMAL', 'INTEL_RAPL', 'X86_PKG_TEMP_THERMAL', 'WMI',
    'CHROME_PLATFORMS', 'ACPI_WMI', 'RFKILL_INPUT')
+# /dev/cpu/N/msr for root tools (issue 120: firmware asserts BD PROCHOT and holds the CPU at 800 MHz; clearing bit 0 of MSR 0x1FC
+# needs MSR access from userspace). Built in: msr.ko has no device table, so modalias coldplug would never load it.
+_y('X86_MSR')
 # Storage / card reader / webcam / ethernet
 _y('MMC', 'USB_VIDEO_CLASS')
 _m('MMC_SDHCI', 'MMC_SDHCI_PCI', 'MMC_REALTEK_PCI', 'MISC_RTSX_PCI', 'MISC_RTSX_USB', 'R8169', 'E1000E', 'IGC',
@@ -167,7 +170,7 @@ REQUIRED = ['DRM_I915', 'TRIM_UNUSED_KSYMS', 'MODULE_SIG_PROTECT', 'ANDROID_BIND
             'KSU', 'VMD', 'IPU_BRIDGE', 'VIDEO_INTEL_IPU6', 'VIDEO_OV5675', 'VIDEO_OV8856', 'VIDEO_DW9714',
             'INTEL_SKL_INT3472', 'GPIO_TPS68470', 'REGULATOR_TPS68470', 'COMMON_CLK_TPS68470',
             'INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMC_CORE',
-            'UCSI_ACPI', 'INTEL_MEI_HDCP']
+            'UCSI_ACPI', 'INTEL_MEI_HDCP', 'X86_MSR']
 
 
 def parse(text):
