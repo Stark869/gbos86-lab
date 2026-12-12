@@ -59,6 +59,28 @@ else
   say "gbos-linuxd start requested"
 fi
 
+# The X11 bundle (Xwayland, Mesa, XKB data ... for every container, linux/build_x11_bundle.sh): GBOSSYS is FAT (no
+# links, modes or case), so the stick carries it as linux/x11-bundle.tar.gz and it is unpacked into /data/linux once
+# per archive (stamp .gbos-sha256). A new one is unpacked beside the old and swapped in; a broken one leaves the old.
+XA=$G/linux/x11-bundle.tar.gz
+XB=$R/data/linux/x11-bundle
+if [ -s "$XA" ]; then
+  xh=$(hash_of "$XA")
+  if [ -n "$xh" ] && [ "$(cat "$XB/.gbos-sha256" 2>/dev/null)" = "$xh" ]; then
+    say "x11 bundle: up to date ($xh)"
+  else
+    rm -rf "$XB.new" "$XB.old"
+    if mkdir -p "$XB.new" && tar -xzf "$XA" -C "$XB.new" 2>> "$LOG" && echo "$xh" > "$XB.new/.gbos-sha256"; then
+      [ -d "$XB" ] && mv "$XB" "$XB.old"
+      mv "$XB.new" "$XB" && rm -rf "$XB.old"
+      say "x11 bundle: unpacked ($xh, $(du -sk "$XB" 2>/dev/null | cut -f1) KB)"
+    else
+      rm -rf "$XB.new"
+      say "x11 bundle: NOT unpacked (broken archive or no room): containers keep the previous one, if any"
+    fi
+  fi
+fi
+
 sleep 5
 say "--- state"
 say "packages.list: $(grep "^$PKG " "$R/data/system/packages.list" 2>/dev/null | cut -d' ' -f1-2)"

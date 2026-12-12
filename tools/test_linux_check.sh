@@ -59,6 +59,22 @@ echo theirs > "$T/installed-wl.apk"; run stopped
 ! grep -q 'sys.gbos86.linux' "$T/calls" 2>/dev/null && grep -q 'org.gbos86.wayland differs' "$L" && ok "other compositor under the name: NOT started" || bad "compositor squatter: $(cat "$L")"
 rm -f "$G/apps/gbos-wayland.apk" "$T/installed-wl.apk"
 
+# The X11 bundle: unpacked from linux/x11-bundle.tar.gz into /data/linux/x11-bundle once per archive.
+mkdir -p "$T/bundle/bin"; echo xw > "$T/bundle/bin/Xwayland"; chmod 755 "$T/bundle/bin/Xwayland"; ln -s Xwayland "$T/bundle/bin/X"
+mkdir -p "$G/linux"; tar -czf "$G/linux/x11-bundle.tar.gz" -C "$T/bundle" .
+cp "$G/apps/gbos-linux.apk" "$T/installed.apk"; run stopped
+XB=$R/data/linux/x11-bundle
+[ -x "$XB/bin/Xwayland" ] && [ -L "$XB/bin/X" ] && ok "bundle unpacked (modes and links kept)" || bad "bundle: $(ls -lR "$XB" 2>&1 | head)"
+grep -q 'x11 bundle: unpacked' "$L" && ok "logged" || bad "bundle log: $(grep x11 "$L")"
+[ "$(cat "$XB/.gbos-sha256")" = "$(sha256sum "$G/linux/x11-bundle.tar.gz" | cut -c1-64)" ] && ok "stamp is the archive's hash" || bad "stamp"
+echo marker > "$XB/keep"; run stopped
+[ -f "$XB/keep" ] && grep -q 'x11 bundle: up to date' "$L" && ok "same archive: left alone" || bad "re-unpacked the same archive"
+echo xw2 > "$T/bundle/bin/Xwayland"; tar -czf "$G/linux/x11-bundle.tar.gz" -C "$T/bundle" .; run stopped
+[ ! -f "$XB/keep" ] && [ "$(cat "$XB/bin/Xwayland")" = xw2 ] && ! ls -d "$R"/data/linux/x11-bundle.* >/dev/null 2>&1 && ok "new archive: replaced whole, no leftovers" || bad "replace: $(ls "$R/data/linux")"
+echo broken > "$G/linux/x11-bundle.tar.gz"; run stopped
+[ "$(cat "$XB/bin/Xwayland")" = xw2 ] && grep -q 'x11 bundle: NOT unpacked' "$L" && ok "broken archive: the old bundle stays" || bad "broken archive: $(grep x11 "$L")"
+rm -f "$G/linux/x11-bundle.tar.gz"
+
 sh -n "$S" && ok "sh -n" || bad "syntax"
 grep -n '\${[^}]*|' "$S" >/dev/null && bad "a | inside \${...} (mksh)" || ok "no | inside \${...}"
 [ "$fails" = 0 ] && echo "LINUX_CHECK_TEST_PASS ($n checks)" || { echo "LINUX_CHECK_TEST_FAIL ($fails of $n)"; exit 1; }

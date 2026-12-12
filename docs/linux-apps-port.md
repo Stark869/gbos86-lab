@@ -56,11 +56,21 @@ Left out in phase 1: handing a USB drive to a container (needs the hidden Storag
 4. Lab update; on the laptop: install Debian, open a shell (network, home folder = Android storage).
 5. PcWayland (GUI apps), same pattern.
 
-Phase 2 (PcWayland, 0467925) needs, beyond the phase 1 pattern: libwayland-server, libffi and libxkbcommon built with
-the NDK (more source downloads); `vndk/hardware_buffer.h` / `AHardwareBuffer_getNativeHandle` and `cutils/native_handle.h`,
-which an app's linker namespace does not offer (the dmabuf of a Linux window has to reach a SurfaceControl another
-way); hidden Java APIs (`ScreenCaptureInternal`, `InputManager` internals) that only a platform app reaches. About 9.3 k
-lines Kotlin and 3.4 k lines C. Plan it after phase 1 works on the laptop.
+## Phase 2: gbOS Linux apps (PcWayland 0467925, `linux/compositor-app`, `org.gbos86.wayland`)
+
+| Upstream needs | Here |
+|---|---|
+| libwayland-server, libffi, libxkbcommon from AOSP | wayland 1.22.0 (Ubuntu 24.04's scanner), libffi 3.4.6, libxkbcommon 1.7.0, built static with the NDK in the `gbos-linuxbuild` image (`linux/docker`, `linux/build_compositor_libs.sh`) |
+| libcutils, liblog, `vndk/hardware_buffer.h` | `compat/` headers; `AHardwareBuffer_createFromHandle` / `setDataSpace` / `ASurfaceTransaction_setBufferWithRelease` looked up at run time in the device's libnativewindow / libandroid (exported, public library list; checked on 17068098) |
+| minigbm's `cros_gralloc_handle.h` | `compat/cros_gralloc_handle.h`, offsets measured from Google's `libminigbm_gralloc.so` (identical to upstream's) and pinned by static_asserts |
+| System uid | Own uid; the daemon trusts it (`--client-package`) and gives it the Wayland folder (`--compositor-package`); `linux_check.sh` checks its APK like the terminal's |
+| Hidden APIs | `GbosPlatform.kt`: topology by reflection (public on the device), FIONREAD via `FileInputStream.available`, gesture constants. Left out: moving a window to another display, screenshots for Linux apps, silent and renamed notifications |
+| dmabuf global always | Only when EGL reports import formats (new test `noFormatsMeansNoDmabufGlobal`): otherwise clients use wl_shm |
+| X11 bundle in `/system_ext/pc-x11` | Built by upstream's script in Fedora 43 with Docker (`linux/build_x11_bundle.sh`), shipped as `linux/x11-bundle.tar.gz` from the stick tree (too big for git; FAT keeps no links or modes) and unpacked by `linux_check.sh` into `/data/linux/x11-bundle`, which the daemon mounts |
+
+Builds: `linux/build_compositor_app.sh` (JNI library + signed APK `usb/apps/gbos-wayland.apk`, same key as the
+terminal: its signature permission RUN needs that). Tests: native host tests in the image (upstream fails 3 format
+checks itself), 93 Kotlin core tests, upstream's string tests. Compiled against API 36 (`platforms;android-36`).
 
 Open questions for the laptop: container network on Google's netd (uids from 2,000,000,000), cgroup v2 layout,
 `/dev/fuse` permissions (CapivaOS sets 0666 in ueventd).
