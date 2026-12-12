@@ -21,7 +21,7 @@ STUB
 printf '#!/bin/sh\necho "setprop $*" >> "$LXT/calls"\n[ "$1 $2" = "sys.gbos86.linux start" ] && echo running > "$LXT/daemon_state"\nexit 0\n' > "$B/setprop"
 printf '#!/bin/sh\n[ "$1 $2" = "path org.gbos86.linux" ] || exit 1\n[ -f "$LXT/installed.apk" ] || { echo "Error: package not found" >&2; exit 1; }\necho "package:$LXT/installed.apk"\n' > "$B/pm"
 printf '#!/bin/sh\n[ -s "$LXT/daemon_state" ] && echo 4242\n' > "$B/pidof"
-printf '#!/bin/sh\necho "12-12 15:00:00.000 1 1 E AndroidRuntime: Process: org.gbos86.linux, PID: 99"\n' > "$B/logcat"
+printf '#!/bin/sh\necho "12-12 15:00:00.000 1 1 E AndroidRuntime: Process: org.gbos86.linux, PID: 99"\necho "12-12 15:00:01.000 1 1 D LauncherApps: onPackageAdded 0,org.gbos86.linux"\n' > "$B/logcat"
 printf '#!/bin/sh\necho "[ 9.0] gbos-linuxd: x: started"\n' > "$B/dmesg"
 printf '#!/bin/sh\nexit 0\n' > "$B/sleep"
 chmod +x "$B"/*
@@ -39,6 +39,7 @@ grep -q 'org.gbos86.linux 10234' "$L" && ok "logs the app's uid (packages.list)"
 grep -q 'gbos-linuxd pid 4242' "$L" && ok "logs the daemon's pid" || bad "pid"
 grep -q 'gbos-linuxd: x: started' "$L" && ok "logs the daemon's kmsg lines" || bad "kmsg"
 grep -q 'AndroidRuntime: Process: org.gbos86.linux' "$L" && ok "logs the app's crashes" || bad "crash lines"
+! grep -q 'onPackageAdded' "$L" && ok "leaves out routine package events" || bad "noise in the crash section"
 
 echo theirs > "$T/installed.apk"; run stopped
 ! grep -q 'sys.gbos86.linux' "$T/calls" 2>/dev/null && ok "other APK under the name: daemon NOT started" || bad "squatter started the daemon"

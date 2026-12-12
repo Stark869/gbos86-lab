@@ -61,5 +61,5 @@ say "containers: $(ls "$R/data/linux" 2>&1 | tr '\n' ' ')"
 say "--- kmsg (gbos-linuxd)"
 dmesg 2>/dev/null | grep 'gbos-linuxd' | tail -n 40 >> "$LOG" 2>/dev/null
 say "--- logcat (the app's crashes)"
-logcat -d -b crash -b main -v threadtime 2>/dev/null | grep -E "$PKG|gbos-linuxd" | tail -n 60 >> "$LOG" 2>/dev/null
+logcat -d -b crash -b main -b system -v threadtime 2>/dev/null | grep -E "(AndroidRuntime|FATAL|Process .* has died|ANR in).*$PKG|gbos-linuxd" | grep -v 'avc: ' | tail -n 60 >> "$LOG" 2>/dev/null
 exit 0
