@@ -1,0 +1,55 @@
+#!/bin/sh
+# Shell unit test of usb/linux/linux_check.sh with stubbed Android commands (getprop, setprop, pm, pidof, logcat, dmesg):
+# the daemon is started only when the installed org.gbos86.linux is byte for byte the stick's APK, after the bundled
+# apps install finished; logs/boot-N/linux.txt says why either way. Prints LINUX_CHECK_TEST_PASS.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd); S=$HERE/../usb/linux/linux_check.sh
+T=$(mktemp -d "${TMPDIR:-/tmp}/lxcheck.XXXXXX"); trap 'rm -rf "$T"' EXIT
+n=0; fails=0
+ok()  { n=$((n+1)); echo "ok   $1"; }
+bad() { n=$((n+1)); fails=$((fails+1)); echo "FAIL $1"; }
+[ -f "$S" ] || { echo "FAIL: no $S"; exit 1; }
+B=$T/bin; mkdir -p "$B"
+# getprop: init.svc.gbos_apps_install from $T/apps_state (a file of states, one consumed per call; the last one stays)
+cat > "$B/getprop" <<'STUB'
+#!/bin/sh
+case "$1" in
+  init.svc.gbos_apps_install) f=$LXT/apps_state; s=$(head -n 1 "$f"); [ "$(wc -l < "$f")" -gt 1 ] && sed -i 1d "$f"; echo "$s" ;;
+  init.svc.gbos_linuxd) cat "$LXT/daemon_state" 2>/dev/null ;;
+esac
+STUB
+printf '#!/bin/sh\necho "setprop $*" >> "$LXT/calls"\n[ "$1 $2" = "sys.gbos86.linux start" ] && echo running > "$LXT/daemon_state"\nexit 0\n' > "$B/setprop"
+printf '#!/bin/sh\n[ "$1 $2" = "path org.gbos86.linux" ] || exit 1\n[ -f "$LXT/installed.apk" ] || { echo "Error: package not found" >&2; exit 1; }\necho "package:$LXT/installed.apk"\n' > "$B/pm"
+printf '#!/bin/sh\n[ -s "$LXT/daemon_state" ] && echo 4242\n' > "$B/pidof"
+printf '#!/bin/sh\necho "12-12 15:00:00.000 1 1 E AndroidRuntime: Process: org.gbos86.linux, PID: 99"\n' > "$B/logcat"
+printf '#!/bin/sh\necho "[ 9.0] gbos-linuxd: x: started"\n' > "$B/dmesg"
+printf '#!/bin/sh\nexit 0\n' > "$B/sleep"
+chmod +x "$B"/*
+G=$T/g; mkdir -p "$G/apps" "$G/logs/boot-5"; echo ours > "$G/apps/gbos-linux.apk"
+R=$T/root; mkdir -p "$R/data/system" "$R/dev/socket" "$R/data/linux"
+echo "org.gbos86.linux 10234 0 /data/user/0/org.gbos86.linux default:targetSdkVersion=35 3003" > "$R/data/system/packages.list"
+: > "$R/dev/socket/gbos-linuxd"
+run() { rm -f "$T/calls" "$T/daemon_state" "$G/logs/boot-5/linux.txt"; printf '%s\n' "$@" > "$T/apps_state"
+  LXT=$T PATH="$B:$PATH" LX_ROOT=$R LX_WAIT=5 sh "$S" "$G" 5 > /dev/null 2>&1; L=$G/logs/boot-5/linux.txt; }
+
+cp "$G/apps/gbos-linux.apk" "$T/installed.apk"; run running running stopped
+grep -q '^setprop sys.gbos86.linux start$' "$T/calls" && ok "same APK: daemon started" || bad "same APK: $(cat "$T/calls" 2>/dev/null)"
+grep -q 'apps install: stopped' "$L" && ok "waited for the apps install to finish" || bad "no wait: $(cat "$L")"
+grep -q 'org.gbos86.linux 10234' "$L" && ok "logs the app's uid (packages.list)" || bad "uid"
+grep -q 'gbos-linuxd pid 4242' "$L" && ok "logs the daemon's pid" || bad "pid"
+grep -q 'gbos-linuxd: x: started' "$L" && ok "logs the daemon's kmsg lines" || bad "kmsg"
+grep -q 'AndroidRuntime: Process: org.gbos86.linux' "$L" && ok "logs the app's crashes" || bad "crash lines"
+
+echo theirs > "$T/installed.apk"; run stopped
+! grep -q 'sys.gbos86.linux' "$T/calls" 2>/dev/null && ok "other APK under the name: daemon NOT started" || bad "squatter started the daemon"
+grep -q 'NOT started' "$L" && grep -q 'differs' "$L" && ok "logged why" || bad "squatter log: $(cat "$L")"
+
+rm -f "$T/installed.apk"; run stopped
+! grep -q 'sys.gbos86.linux' "$T/calls" 2>/dev/null && grep -q 'not installed' "$L" && ok "not installed: not started, logged" || bad "not installed"
+
+cp "$G/apps/gbos-linux.apk" "$T/installed.apk"; run running
+! grep -q 'sys.gbos86.linux' "$T/calls" 2>/dev/null && grep -q 'still running' "$L" && ok "apps install never ends: not started, logged" || bad "endless install: $(cat "$L")"
+
+sh -n "$S" && ok "sh -n" || bad "syntax"
+grep -n '\${[^}]*|' "$S" >/dev/null && bad "a | inside \${...} (mksh)" || ok "no | inside \${...}"
+[ "$fails" = 0 ] && echo "LINUX_CHECK_TEST_PASS ($n checks)" || { echo "LINUX_CHECK_TEST_FAIL ($fails of $n)"; exit 1; }

@@ -651,6 +651,44 @@ gbos_gps_mounts() {
   log "hook: gps: IGnss/default version 6 declared (vendor vintf gbos-gnss.xml), $_gfm"
 }
 # --- end gps service ---
+# --- gbos linux: Linux containers (linux/: CapivaOS's pc-containerd as gbos-linuxd, docs/linux-apps-port.md) ---
+#   gbos_linux_select   sets GBOS_LINUX_RC, the gbos.rc block: gbos-linuxd, the root daemon behind the "gbOS Linux" app
+#                       (apps/gbos-linux.apk, installed by apps_install.sh). Google's platform key is not ours, so the daemon
+#                       trusts the apps of the packages it is started with (their uid from packages.list). A package name
+#                       alone proves nothing, so the daemon stays disabled until linux/linux_check.sh (boot_completed) has
+#                       found the stick's own APK installed as org.gbos86.linux (Android refuses an update signed with
+#                       another key, so that holds until the app is uninstalled); the check logs logs/boot-N/linux.txt.
+#                       LINUX_APPS=0 = off.
+gbos_linux_select() {
+  GBOS_LINUX_RC=
+  [ "${LINUX_APPS:-1}" = 0 ] && { log "hook: linux: off (LINUX_APPS=0)"; return 0; }
+  for _lx in linux/gbos-linuxd linux/linux_check.sh apps/gbos-linux.apk; do
+    [ -s "$G/$_lx" ] || { log "hook: linux: gbos/$_lx is missing: no Linux containers"; return 0; }
+  done
+  GBOS_LINUX_RC="# gbOS Linux: Linux containers for the gbOS Linux app (and, later, the Wayland compositor).
+on post-fs-data
+    mkdir /data/linux 0711 root root
+    mkdir /data/misc/gbos-wayland 0711 root root
+service gbos_linuxd /postinstall/gbos/linux/gbos-linuxd --client-package org.gbos86.linux --compositor-package org.gbos86.wayland
+    user root
+    group root system
+    socket gbos-linuxd stream 0666 root system
+    seclabel u:r:shell:s0
+    stdio_to_kmsg
+    disabled
+service gbos_linux_check /postinstall/busybox sh /postinstall/gbos/linux/linux_check.sh /postinstall/gbos $N
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+on property:sys.gbos86.linux=start
+    start gbos_linuxd
+on property:sys.boot_completed=1
+    start gbos_linux_check"
+  log "hook: linux: gbos-linuxd queued, started by linux_check.sh once the app is ours (logs/boot-$N/linux.txt)"
+}
+# --- end gbos linux ---
 
 gbos_configure_kvm_trace() {
   GBOS_KVM_TRACE_SETUP=
@@ -1455,6 +1493,7 @@ fi
   gbos_sysupdate_rc
   gbos_thermal_hal_select
   gbos_gps_select
+  gbos_linux_select
   gbos_ath11k_wifi_tuning
   gbos_apps_rc
   FPRC=
@@ -1900,6 +1939,8 @@ service gbos_soft_gk /postinstall/gbos/soft_gk
 $GBOS_THERMAL_HAL_RC
 
 $GBOS_GPS_RC
+
+$GBOS_LINUX_RC
 
 $FPRC
 
