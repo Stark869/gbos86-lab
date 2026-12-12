@@ -91,7 +91,11 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     private val cpuReadings = mutableMapOf<String, CpuReading>()
     private var backupClient: ContainerClient<FileDescriptor>? = null
 
-    val userName: String = Names.buildUserName(application.getSystemService(UserManager::class.java)?.userName.orEmpty())
+    // gbOS86: getUserName needs MANAGE_USERS/QUERY_USERS, which CapivaOS had as a system app and this one is not:
+    // it threw in the constructor and the app closed on start (laptop, boot 70). Without it: the default name.
+    val userName: String = Names.buildUserName(
+        runCatching { application.getSystemService(UserManager::class.java)?.userName }.getOrNull().orEmpty(),
+    )
 
     init {
         viewModelScope.launch(Dispatchers.IO) { onLaunch() }

@@ -1470,6 +1470,13 @@ fi
     GBOS_LOCKSCREEN_DIAG_START="    start gbos_lockscreen_diag"
     log "hook: lock-screen diagnostics queued (lockscreen.txt)"
   fi
+  # usb/smartspace_rebind.sh, log logs/boot-N/smartspace.txt: once the person's user is current, restart user 0's SystemUI
+  # once so the lock screen's Smartspace (weather) connects for that user, not headless user 0. SMARTSPACE_REBIND=0 = off.
+  GBOS_SMARTSPACE_REBIND_START=
+  if [ "${SMARTSPACE_REBIND:-1}" != 0 ] && [ -f "$G/smartspace_rebind.sh" ]; then
+    GBOS_SMARTSPACE_REBIND_START="    start gbos_smartspace_rebind"
+    log "hook: lock-screen weather rebind queued (smartspace.txt)"
+  fi
   # Button key log (gbos_keylog in hwdetect.sh, logs/boot-N/keys.txt): button devices and power/volume/mute keys only. KEY_LOG=0 = off.
   GBOS_KEYLOG_START=
   if [ "${KEY_LOG:-1}" != 0 ] && [ -f "$G/hwdetect.sh" ]; then
@@ -1632,6 +1639,13 @@ service gbos_lockscreen_diag /system/bin/sh /postinstall/gbos/lockscreen_diag.sh
     oneshot
     disabled
 
+service gbos_smartspace_rebind /system/bin/sh /postinstall/gbos/smartspace_rebind.sh /postinstall/gbos/logs/boot-$N/smartspace.txt
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
 # Phone Hub flags and settings in Android's /data (usb/phonehub_fix.sh), polls up to 30 min for a signed-in user.
 service gbos_phonehub_fix /system/bin/sh /postinstall/gbos/phonehub_fix.sh /postinstall/gbos /postinstall/gbos/logs/boot-$N/phonehub-fix.txt
     user root
@@ -1710,6 +1724,7 @@ $SKIPSETUP_START
     start gbos_sensordiag
 $GBOS_SLEEPDIAG_START
 $GBOS_LOCKSCREEN_DIAG_START
+$GBOS_SMARTSPACE_REBIND_START
 $GBOS_KEYLOG_START
 $GBOS_PENLOG_START
 $GBOS_POWERBTN_START
