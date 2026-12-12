@@ -665,11 +665,14 @@ gbos_linux_select() {
   for _lx in linux/gbos-linuxd linux/linux_check.sh apps/gbos-linux.apk; do
     [ -s "$G/$_lx" ] || { log "hook: linux: gbos/$_lx is missing: no Linux containers"; return 0; }
   done
-  GBOS_LINUX_RC="# gbOS Linux: Linux containers for the gbOS Linux app (and, later, the Wayland compositor).
+  # The compositor ("gbOS Linux apps", apps/gbos-wayland.apk) is a client too when the stick carries it.
+  _lx_clients="--client-package org.gbos86.linux"
+  [ -s "$G/apps/gbos-wayland.apk" ] && _lx_clients="$_lx_clients --client-package org.gbos86.wayland"
+  GBOS_LINUX_RC="# gbOS Linux: Linux containers for the gbOS Linux app and the gbOS Linux apps compositor.
 on post-fs-data
     mkdir /data/linux 0711 root root
     mkdir /data/misc/gbos-wayland 0711 root root
-service gbos_linuxd /postinstall/gbos/linux/gbos-linuxd --client-package org.gbos86.linux --compositor-package org.gbos86.wayland
+service gbos_linuxd /postinstall/gbos/linux/gbos-linuxd $_lx_clients --compositor-package org.gbos86.wayland
     user root
     group root system
     socket gbos-linuxd stream 0666 root system

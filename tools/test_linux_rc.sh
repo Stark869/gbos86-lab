@@ -17,7 +17,11 @@ echo "#" > "$G/linux/linux_check.sh"; echo apk > "$G/apps/gbos-linux.apk"; N=7
 unset LINUX_APPS; : > "$T/log"; gbos_linux_select
 printf '%s\n' "$GBOS_LINUX_RC" > "$T/rc"
 grep -q '^service gbos_linuxd /postinstall/gbos/linux/gbos-linuxd --client-package org.gbos86.linux --compositor-package org.gbos86.wayland$' "$T/rc" \
-  && ok "daemon service names the terminal and the compositor packages" || bad "service line: $(grep '^service' "$T/rc")"
+  && ok "no compositor APK: daemon trusts the terminal only" || bad "service line: $(grep '^service' "$T/rc")"
+echo apk > "$G/apps/gbos-wayland.apk"; gbos_linux_select; printf '%s\n' "$GBOS_LINUX_RC" > "$T/rc2"
+grep -q '^service gbos_linuxd /postinstall/gbos/linux/gbos-linuxd --client-package org.gbos86.linux --client-package org.gbos86.wayland --compositor-package org.gbos86.wayland$' "$T/rc2" \
+  && ok "compositor APK on the stick: daemon trusts it too" || bad "service line with compositor: $(grep '^service gbos_linuxd' "$T/rc2")"
+rm -f "$G/apps/gbos-wayland.apk"
 grep -q '^    socket gbos-linuxd stream 0666 root system$' "$T/rc" && ok "init makes /dev/socket/gbos-linuxd (0666: the daemon checks the uid)" || bad "socket"
 grep -q '^    seclabel u:r:shell:s0$' "$T/rc" && ok "explicit seclabel" || bad "seclabel"
 grep -q '^    user root$' "$T/rc" && ok "daemon runs as root" || bad "user"
@@ -51,6 +55,7 @@ done
 [ -f "$U/linux/linux_check.sh" ] && ok "usb/linux/linux_check.sh is there" || bad "usb/linux/linux_check.sh"
 [ -x "$U/linux/gbos-linuxd" ] && ok "usb/linux/gbos-linuxd is there, executable" || bad "usb/linux/gbos-linuxd"
 [ -s "$U/apps/gbos-linux.apk" ] && ok "usb/apps/gbos-linux.apk is there" || bad "usb/apps/gbos-linux.apk"
+[ -s "$U/apps/gbos-wayland.apk" ] && ok "usb/apps/gbos-wayland.apk is there" || bad "usb/apps/gbos-wayland.apk"
 grep -q '^#LINUX_APPS=0' "$U/gbos.cfg" && ok "gbos.cfg documents LINUX_APPS" || bad "gbos.cfg"
 
 [ "$fails" = 0 ] && echo "LINUX_RC_TEST_PASS ($n checks)" || { echo "LINUX_RC_TEST_FAIL ($fails of $n)"; exit 1; }

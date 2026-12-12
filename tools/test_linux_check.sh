@@ -19,7 +19,8 @@ case "$1" in
 esac
 STUB
 printf '#!/bin/sh\necho "setprop $*" >> "$LXT/calls"\n[ "$1 $2" = "sys.gbos86.linux start" ] && echo running > "$LXT/daemon_state"\nexit 0\n' > "$B/setprop"
-printf '#!/bin/sh\n[ "$1 $2" = "path org.gbos86.linux" ] || exit 1\n[ -f "$LXT/installed.apk" ] || { echo "Error: package not found" >&2; exit 1; }\necho "package:$LXT/installed.apk"\n' > "$B/pm"
+# pm path PKG: $LXT/installed.apk for the terminal, $LXT/installed-wl.apk for the compositor
+printf '#!/bin/sh\n[ "$1" = path ] || exit 1\ncase "$2" in org.gbos86.linux) f=$LXT/installed.apk ;; org.gbos86.wayland) f=$LXT/installed-wl.apk ;; *) exit 1 ;; esac\n[ -f "$f" ] || { echo "Error: package not found" >&2; exit 1; }\necho "package:$f"\n' > "$B/pm"
 printf '#!/bin/sh\n[ -s "$LXT/daemon_state" ] && echo 4242\n' > "$B/pidof"
 printf '#!/bin/sh\necho "12-12 15:00:00.000 1 1 E AndroidRuntime: Process: org.gbos86.linux, PID: 99"\necho "12-12 15:00:01.000 1 1 D LauncherApps: onPackageAdded 0,org.gbos86.linux"\n' > "$B/logcat"
 printf '#!/bin/sh\necho "[ 9.0] gbos-linuxd: x: started"\n' > "$B/dmesg"
@@ -50,6 +51,13 @@ rm -f "$T/installed.apk"; run stopped
 
 cp "$G/apps/gbos-linux.apk" "$T/installed.apk"; run running
 ! grep -q 'sys.gbos86.linux' "$T/calls" 2>/dev/null && grep -q 'still running' "$L" && ok "apps install never ends: not started, logged" || bad "endless install: $(cat "$L")"
+
+# The compositor: checked only when the stick carries its APK, and then it must match too.
+echo ours-wl > "$G/apps/gbos-wayland.apk"; cp "$G/apps/gbos-linux.apk" "$T/installed.apk"; cp "$G/apps/gbos-wayland.apk" "$T/installed-wl.apk"; run stopped
+grep -q '^setprop sys.gbos86.linux start$' "$T/calls" && grep -q 'installed org.gbos86.wayland' "$L" && ok "both apps ours: started, both checked" || bad "both ours: $(cat "$L")"
+echo theirs > "$T/installed-wl.apk"; run stopped
+! grep -q 'sys.gbos86.linux' "$T/calls" 2>/dev/null && grep -q 'org.gbos86.wayland differs' "$L" && ok "other compositor under the name: NOT started" || bad "compositor squatter: $(cat "$L")"
+rm -f "$G/apps/gbos-wayland.apk" "$T/installed-wl.apk"
 
 sh -n "$S" && ok "sh -n" || bad "syntax"
 grep -n '\${[^}]*|' "$S" >/dev/null && bad "a | inside \${...} (mksh)" || ok "no | inside \${...}"

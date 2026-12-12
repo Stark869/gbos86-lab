@@ -13,7 +13,6 @@ N=${2:-0}
 R=${LX_ROOT:-}
 WAIT=${LX_WAIT:-120}
 PKG=org.gbos86.linux
-APK=$G/apps/gbos-linux.apk
 LOG=$G/logs/boot-$N/linux.txt
 
 say() { echo "$*" >> "$LOG" 2>/dev/null; }
@@ -32,19 +31,29 @@ while [ "$state" = running ] && [ "$i" -lt "$WAIT" ]; do
 done
 say "apps install: ${state:-not run} (after $i polls)"
 
-want=$(hash_of "$APK")
-path=$(pm path "$PKG" 2>/dev/null | sed -n 's/^package://p' | head -n 1)
-have=
-[ -n "$path" ] && have=$(hash_of "$path")
-say "stick APK $want"
-say "installed $PKG: ${path:-none} ${have:-}"
+# Each app the stick carries must be installed as exactly that APK: the terminal always, the compositor when its
+# APK is there (hook.sh then names it a client of the daemon).
+problem=
+for pair in "$PKG:gbos-linux.apk" "org.gbos86.wayland:gbos-wayland.apk"; do
+  pkg=${pair%%:*}; apk=$G/apps/${pair#*:}
+  [ "$pkg" = "$PKG" ] || [ -s "$apk" ] || continue
+  want=$(hash_of "$apk")
+  path=$(pm path "$pkg" 2>/dev/null | sed -n 's/^package://p' | head -n 1)
+  have=
+  [ -n "$path" ] && have=$(hash_of "$path")
+  say "stick ${apk##*/} $want"
+  say "installed $pkg: ${path:-none} ${have:-}"
+  if [ -z "$path" ]; then
+    problem=${problem:-"$pkg is not installed (see apps-install.txt)"}
+  elif [ -z "$want" ] || [ "$have" != "$want" ]; then
+    problem=${problem:-"the installed $pkg differs from the stick's APK (another app under the name, or an install that failed)"}
+  fi
+done
 
 if [ "$state" = running ]; then
   say "gbos-linuxd NOT started: the apps install is still running after $i polls"
-elif [ -z "$path" ]; then
-  say "gbos-linuxd NOT started: $PKG is not installed (see apps-install.txt)"
-elif [ -z "$want" ] || [ "$have" != "$want" ]; then
-  say "gbos-linuxd NOT started: the installed $PKG differs from the stick's APK (another app under the name, or an install that failed)"
+elif [ -n "$problem" ]; then
+  say "gbos-linuxd NOT started: $problem"
 else
   setprop sys.gbos86.linux start
   say "gbos-linuxd start requested"
