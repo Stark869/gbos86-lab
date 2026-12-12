@@ -95,3 +95,5 @@ ov5678_lsc.txt
 /usb/gbos_thermal_hal
 /thermal/out/
 /modem/out/
+# gbOS Linux X11 bundle: built and packed (linux/pack_x11_bundle.sh), too big for git
+usb/linux/x11-bundle.tar.gz
