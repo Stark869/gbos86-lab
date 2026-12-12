@@ -75,6 +75,15 @@ bool isSinglePlaneModifier(uint64_t modifier) {
     return !rule->second(modifier);
 }
 
+std::vector<FormatModifier> formatsProvenBy(uint32_t handleFormat, uint64_t modifier) {
+    std::vector<FormatModifier> out;
+    if (modifier == kModInvalid || !isSinglePlaneModifier(modifier)) return out;
+    for (const FormatInfo& info : knownFormats()) {
+        if (!info.isYuv && info.handleFormat == handleFormat) out.push_back({info.drmFormat, modifier});
+    }
+    return out;
+}
+
 bool contains(const std::vector<FormatModifier>& list, FormatModifier wanted) {
     return std::find(list.begin(), list.end(), wanted) != list.end();
 }

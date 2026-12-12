@@ -3,7 +3,8 @@
 // (cros_gralloc_driver::allocate): id..tiling at 0x50..0x60, format_modifier 0x64, use_flags 0x6c, magic 0x74
 // (compared in cros_gralloc_convert_handle), pixel_stride 0x78, droid_format 0x7c, usage 0x80, num_planes 0x88,
 // reserved_region_size 0x8c, total_size 0x94, nothing written past 0x9c. A new Google build can change it: the
-// asserts below pin the offsets, tools/check_minigbm_layout.sh re-measures them.
+// asserts below pin the offsets, and the GPU self-test (native/android/gpu_probe.cc, every boot, logs/boot-N/linux.txt)
+// reads the handle of real gralloc buffers and says when its size or magic no longer match.
 #pragma once
 #include <cutils/native_handle.h>
 #include <stddef.h>

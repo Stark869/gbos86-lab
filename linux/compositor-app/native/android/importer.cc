@@ -75,18 +75,28 @@ bool isSampleable(AHardwareBuffer* buffer) {
 
 }  // namespace
 
-AHardwareBuffer* importDmabuf(const Buffer& buffer, BufferIds& ids) {
-    auto info = findFormat(buffer.drmFormat());
-    if (!info) return nullptr;
+AHardwareBuffer* importDmabuf(const Buffer& buffer, BufferIds& ids) { return importPlanes(buffer.dmabuf(), ids); }
+
+AHardwareBuffer* importPlanes(DmabufBuffer planes, BufferIds& ids, std::string* why) {
+    auto say = [why](const char* what) {
+        if (why) *why = what;
+    };
+    auto info = findFormat(planes.format);
+    if (!info) {
+        say("unknown format");
+        return nullptr;
+    }
     int metadataFd = createMetadataRegion();
-    if (metadataFd < 0) return nullptr;
-    DmabufBuffer planes = buffer.dmabuf();
+    if (metadataFd < 0) {
+        say("no metadata region (memfd)");
+        return nullptr;
+    }
     setPlaneSizes(planes.planes);
     CrosHandle handle = buildCrosHandle(planes, {ids.next(), metadataFd, kMetadataRegionSize});
     native_handle_t* nh = nativeHandleOf(handle);
     AHardwareBuffer_Desc desc{};
-    desc.width = uint32_t(buffer.width());
-    desc.height = uint32_t(buffer.height());
+    desc.width = uint32_t(planes.width);
+    desc.height = uint32_t(planes.height);
     desc.layers = 1;
     desc.format = info->halFormat;
     desc.usage = kComposerUsage;
@@ -96,16 +106,20 @@ AHardwareBuffer* importDmabuf(const Buffer& buffer, BufferIds& ids) {
                    : -1;
     if (nh) native_handle_delete(nh);  // the plane fds stay with the Buffer, the clone has its own
     close(metadataFd);
-    if (error != 0) ALOGW("dmabuf %dx%d format 0x%x modifier 0x%llx: the gralloc refused it (%d)",
-                          buffer.width(), buffer.height(), buffer.drmFormat(),
-                          static_cast<unsigned long long>(planes.modifier), error);
-    if (error != 0) return nullptr;
+    if (error != 0) {
+        ALOGW("dmabuf %dx%d format 0x%x modifier 0x%llx: the gralloc refused it (%d)", planes.width, planes.height,
+              planes.format, static_cast<unsigned long long>(planes.modifier), error);
+        if (why) *why = error == -38 ? "no AHardwareBuffer_createFromHandle"
+                                     : "the gralloc refused it (" + std::to_string(error) + ")";
+        return nullptr;
+    }
     // Mesa converts YUV with the dataspace in minigbm's metadata (BT.601 when it is unknown).
-    int32_t dataSpace = dataSpaceOf(buffer.drmFormat(), buffer.width(), buffer.height());
+    int32_t dataSpace = dataSpaceOf(planes.format, planes.width, planes.height);
     if (dataSpace != kDataSpaceUnknown) AHardwareBuffer_setDataSpace(out, static_cast<ADataSpace>(dataSpace));
     if (!isSampleable(out)) {
-        ALOGW("dmabuf %dx%d format 0x%x modifier 0x%llx: the GPU cannot sample it, not shown",
-              buffer.width(), buffer.height(), buffer.drmFormat(), static_cast<unsigned long long>(planes.modifier));
+        ALOGW("dmabuf %dx%d format 0x%x modifier 0x%llx: the GPU cannot sample it, not shown", planes.width,
+              planes.height, planes.format, static_cast<unsigned long long>(planes.modifier));
+        say("the GPU (EGL) cannot sample it");
         AHardwareBuffer_release(out);
         return nullptr;
     }

@@ -8,9 +8,11 @@
 #include <cutils/native_handle.h>
 #include <dlfcn.h>
 
+// AOSP's values (GraphicBuffer::TAKE_UNREGISTERED_HANDLE and CLONE_HANDLE): Google's createFromHandle returns -EINVAL
+// unless (method & ~1) == 2, before the gralloc sees the handle (disassembled on 17068098; 0/1 here refused every import).
 enum CreateFromHandleMethod {
-    AHARDWAREBUFFER_CREATE_FROM_HANDLE_METHOD_REGISTER = 0,
-    AHARDWAREBUFFER_CREATE_FROM_HANDLE_METHOD_CLONE = 1,
+    AHARDWAREBUFFER_CREATE_FROM_HANDLE_METHOD_REGISTER = 2,
+    AHARDWAREBUFFER_CREATE_FROM_HANDLE_METHOD_CLONE = 3,
 };
 
 namespace gbos_vndk {
@@ -37,4 +39,11 @@ inline int AHardwareBuffer_setDataSpace(AHardwareBuffer* buffer, ADataSpace data
     using Fn = int (*)(AHardwareBuffer*, ADataSpace);
     static Fn fn = reinterpret_cast<Fn>(gbos_vndk::findNativeWindowSymbol("AHardwareBuffer_setDataSpace"));
     return fn ? fn(buffer, dataSpace) : -38;
+}
+
+// The gralloc handle behind a buffer (gbOS86: the GPU self-test reads minigbm's handle of a buffer the gralloc allocated).
+inline const native_handle_t* AHardwareBuffer_getNativeHandle(const AHardwareBuffer* buffer) {
+    using Fn = const native_handle_t* (*)(const AHardwareBuffer*);
+    static Fn fn = reinterpret_cast<Fn>(gbos_vndk::findNativeWindowSymbol("AHardwareBuffer_getNativeHandle"));
+    return fn ? fn(buffer) : nullptr;
 }

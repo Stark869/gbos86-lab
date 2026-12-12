@@ -22,13 +22,26 @@ printf '#!/bin/sh\necho "setprop $*" >> "$LXT/calls"\n[ "$1 $2" = "sys.gbos86.li
 # pm path PKG: $LXT/installed.apk for the terminal, $LXT/installed-wl.apk for the compositor
 printf '#!/bin/sh\n[ "$1" = path ] || exit 1\ncase "$2" in org.gbos86.linux) f=$LXT/installed.apk ;; org.gbos86.wayland) f=$LXT/installed-wl.apk ;; *) exit 1 ;; esac\n[ -f "$f" ] || { echo "Error: package not found" >&2; exit 1; }\necho "package:$f"\n' > "$B/pm"
 printf '#!/bin/sh\n[ -s "$LXT/daemon_state" ] && echo 4242\n' > "$B/pidof"
-printf '#!/bin/sh\necho "12-12 15:00:00.000 1 1 E AndroidRuntime: Process: org.gbos86.linux, PID: 99"\necho "12-12 15:00:01.000 1 1 D LauncherApps: onPackageAdded 0,org.gbos86.linux"\n' > "$B/logcat"
+# logcat: the GPU self-test's lines for -s gbos-gpu, else a crash and a routine event; am: recorded
+cat > "$B/logcat" <<'STUB'
+#!/bin/sh
+case " $* " in
+  *" --pid=77 "*) echo "E/minigbm( 77): drv_bo_import failed"
+                  echo "I/gbos-gpu( 77): result: dmabuf ON, 2 proven format/modifier pairs" ;;
+  *" -s gbos-gpu "*) echo "I/gbos-gpu( 77): hal 5 gpu: AR24 modifier 0x100000000000002 planes 1: ok"
+                     echo "I/gbos-gpu( 77): result: dmabuf ON, 2 proven format/modifier pairs" ;;
+  *) echo "12-12 15:00:00.000 1 1 E AndroidRuntime: Process: org.gbos86.linux, PID: 99"
+     echo "12-12 15:00:01.000 1 1 D LauncherApps: onPackageAdded 0,org.gbos86.linux" ;;
+esac
+STUB
+printf '#!/bin/sh\necho "am $*" >> "$LXT/calls"\n' > "$B/am"
 printf '#!/bin/sh\necho "[ 9.0] gbos-linuxd: x: started"\n' > "$B/dmesg"
 printf '#!/bin/sh\nexit 0\n' > "$B/sleep"
 chmod +x "$B"/*
 G=$T/g; mkdir -p "$G/apps" "$G/logs/boot-5"; echo ours > "$G/apps/gbos-linux.apk"
 R=$T/root; mkdir -p "$R/data/system" "$R/dev/socket" "$R/data/linux"
-echo "org.gbos86.linux 10234 0 /data/user/0/org.gbos86.linux default:targetSdkVersion=35 3003" > "$R/data/system/packages.list"
+printf '%s\n' "org.gbos86.linux 10234 0 /data/user/0/org.gbos86.linux default:targetSdkVersion=35 3003" \
+  "org.gbos86.wayland 10235 0 /data/user/0/org.gbos86.wayland default:targetSdkVersion=36 3003" > "$R/data/system/packages.list"
 : > "$R/dev/socket/gbos-linuxd"
 run() { rm -f "$T/calls" "$T/daemon_state" "$G/logs/boot-5/linux.txt"; printf '%s\n' "$@" > "$T/apps_state"
   LXT=$T PATH="$B:$PATH" LX_ROOT=$R LX_WAIT=5 sh "$S" "$G" 5 > /dev/null 2>&1; L=$G/logs/boot-5/linux.txt; }
@@ -41,6 +54,7 @@ grep -q 'gbos-linuxd pid 4242' "$L" && ok "logs the daemon's pid" || bad "pid"
 grep -q 'gbos-linuxd: x: started' "$L" && ok "logs the daemon's kmsg lines" || bad "kmsg"
 grep -q 'AndroidRuntime: Process: org.gbos86.linux' "$L" && ok "logs the app's crashes" || bad "crash lines"
 ! grep -q 'onPackageAdded' "$L" && ok "leaves out routine package events" || bad "noise in the crash section"
+! grep -q '^am ' "$T/calls" 2>/dev/null && grep -q 'gpu self-test: skipped' "$L" && ok "no compositor: no GPU self-test" || bad "gpu without compositor"
 
 echo theirs > "$T/installed.apk"; run stopped
 ! grep -q 'sys.gbos86.linux' "$T/calls" 2>/dev/null && ok "other APK under the name: daemon NOT started" || bad "squatter started the daemon"
@@ -55,8 +69,13 @@ cp "$G/apps/gbos-linux.apk" "$T/installed.apk"; run running
 # The compositor: checked only when the stick carries its APK, and then it must match too.
 echo ours-wl > "$G/apps/gbos-wayland.apk"; cp "$G/apps/gbos-linux.apk" "$T/installed.apk"; cp "$G/apps/gbos-wayland.apk" "$T/installed-wl.apk"; run stopped
 grep -q '^setprop sys.gbos86.linux start$' "$T/calls" && grep -q 'installed org.gbos86.wayland' "$L" && ok "both apps ours: started, both checked" || bad "both ours: $(cat "$L")"
+grep -q 'org.gbos86.linux 10234 org.gbos86.wayland 10235' "$L" && ok "logs both apps' uids" || bad "uids: $(grep packages.list "$L")"
+grep -q '^am broadcast --user 0 -f 32 -n org.gbos86.wayland/org.lineageos.pcwayland.GpuProbeReceiver$' "$T/calls" && ok "asks the compositor for its GPU self-test" || bad "am: $(grep '^am' "$T/calls")"
+grep -q 'gbos-gpu.*result: dmabuf ON' "$L" && grep -q 'gbos-gpu.*AR24 modifier' "$L" && ok "logs the self-test's lines" || bad "gpu lines: $(sed -n '/--- gpu/,/--- kmsg/p' "$L")"
+grep -q 'gpu self-test process 77' "$L" && grep -q 'E/minigbm( 77): drv_bo_import failed' "$L" && [ "$(grep -c 'result: dmabuf' "$L")" = 1 ] && ok "logs the self-test process's other lines (gralloc), once" || bad "process lines: $(sed -n '/--- gpu/,/--- kmsg/p' "$L")"
 echo theirs > "$T/installed-wl.apk"; run stopped
 ! grep -q 'sys.gbos86.linux' "$T/calls" 2>/dev/null && grep -q 'org.gbos86.wayland differs' "$L" && ok "other compositor under the name: NOT started" || bad "compositor squatter: $(cat "$L")"
+! grep -q '^am ' "$T/calls" 2>/dev/null && ok "other compositor: not asked for a self-test" || bad "asked a squatter"
 rm -f "$G/apps/gbos-wayland.apk" "$T/installed-wl.apk"
 
 # The X11 bundle: unpacked from linux/x11-bundle.tar.gz into /data/linux/x11-bundle once per archive.

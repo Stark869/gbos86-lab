@@ -16,6 +16,7 @@ PKG=org.gbos86.linux
 LOG=$G/logs/boot-$N/linux.txt
 
 say() { echo "$*" >> "$LOG" 2>/dev/null; }
+WPKG=org.gbos86.wayland
 hash_of() { sha256sum "$1" 2>/dev/null | cut -c1-64; }
 
 mkdir -p "$G/logs/boot-$N" 2>/dev/null
@@ -34,7 +35,7 @@ say "apps install: ${state:-not run} (after $i polls)"
 # Each app the stick carries must be installed as exactly that APK: the terminal always, the compositor when its
 # APK is there (hook.sh then names it a client of the daemon).
 problem=
-for pair in "$PKG:gbos-linux.apk" "org.gbos86.wayland:gbos-wayland.apk"; do
+for pair in "$PKG:gbos-linux.apk" "$WPKG:gbos-wayland.apk"; do
   pkg=${pair%%:*}; apk=$G/apps/${pair#*:}
   [ "$pkg" = "$PKG" ] || [ -s "$apk" ] || continue
   want=$(hash_of "$apk")
@@ -83,12 +84,34 @@ fi
 
 sleep 5
 say "--- state"
-say "packages.list: $(grep "^$PKG " "$R/data/system/packages.list" 2>/dev/null | cut -d' ' -f1-2)"
+say "packages.list: $(grep -E "^($PKG|$WPKG) " "$R/data/system/packages.list" 2>/dev/null | cut -d' ' -f1-2 | tr '\n' ' ')"
 say "init.svc.gbos_linuxd: $(getprop init.svc.gbos_linuxd)"
 pid=$(pidof gbos-linuxd 2>/dev/null)
 say "gbos-linuxd pid ${pid:-none}"
 say "socket: $(ls -l "$R/dev/socket/gbos-linuxd" 2>&1)"
-say "containers: $(ls "$R/data/linux" 2>&1 | tr '\n' ' ')"
+say "/data/linux: $(ls "$R/data/linux" 2>&1 | tr '\n' ' ')"
+# The compositor's GPU self-test (linux/compositor-app/native/android/gpu_probe.cc): do Linux apps' GPU buffers reach
+# the screen without a copy on this machine? Its receiver needs DUMP (root has it); a fresh install is "stopped", so
+# the broadcast includes stopped packages (flag 32). Waits up to WAIT/8 s for its result line.
+say "--- gpu (gbos-wayland self-test)"
+if [ -z "$problem" ] && [ -s "$G/apps/gbos-wayland.apk" ]; then
+  am broadcast --user 0 -f 32 -n "$WPKG/org.lineageos.pcwayland.GpuProbeReceiver" > /dev/null 2>&1
+  j=0
+  while [ "$j" -lt $((WAIT / 8)) ] && ! logcat -d -s gbos-gpu 2>/dev/null | grep -q 'result:'; do
+    sleep 1
+    j=$((j + 1))
+  done
+  logcat -d -s gbos-gpu -v brief 2>/dev/null | grep 'gbos-gpu' | tail -n 40 >> "$LOG" 2>/dev/null
+  logcat -d -s gbos-gpu 2>/dev/null | grep -q 'result:' || say "gpu self-test: no result after $j s"
+  # The gralloc / mapper explain a refusal in the same process's log (it rotates away within minutes at boot).
+  gpid=$(logcat -d -s gbos-gpu -v brief 2>/dev/null | sed -n 's/^[A-Z]\/gbos-gpu( *\([0-9][0-9]*\)).*/\1/p' | tail -n 1)
+  if [ -n "$gpid" ]; then
+    say "--- gpu self-test process $gpid (other lines)"
+    logcat -d --pid="$gpid" -v brief 2>/dev/null | grep -v -e 'gbos-gpu' -e '^-----' | tail -n 60 >> "$LOG" 2>/dev/null
+  fi
+else
+  say "gpu self-test: skipped (no compositor, or the apps did not check out)"
+fi
 say "--- kmsg (gbos-linuxd)"
 dmesg 2>/dev/null | grep 'gbos-linuxd' | tail -n 40 >> "$LOG" 2>/dev/null
 say "--- logcat (the app's crashes)"

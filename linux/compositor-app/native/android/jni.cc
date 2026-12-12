@@ -16,6 +16,7 @@
 
 #include "android/compositor.h"
 #include "android/egl_formats.h"
+#include "android/gpu_probe.h"
 #include <vndk/hardware_buffer.h>
 #include "android/presenter.h"
 #include "core/keymap.h"
@@ -287,8 +288,13 @@ jstring nativeStart(JNIEnv* env, jclass, jstring socketRoot, jint user, jfloat d
     options.config.displayHeightPx = height;
     options.config.refreshMilliHz = refreshMilliHz;
     options.config.renderDevice = findRenderDevice(stringOf(env, renderNode));
-    // gbOS86: an app reaches AHardwareBuffer_createFromHandle only through dlsym (compat/vndk); without it no dmabuf.
-    if (AHardwareBuffer_canCreateFromHandle()) options.config.eglFormats = queryEglFormats();
+    // gbOS86: dmabuf only when the self-test (android/gpu_probe.cc) brought a gralloc buffer back through the importer:
+    // the formats it proved, plus whatever EGL lists (nothing with ANGLE). Without it Linux apps use wl_shm.
+    const GpuProbe& probe = probeGpu();
+    if (probe.isUsable()) {
+        options.config.eglFormats = probe.eglFormats;
+        for (const FormatModifier& fm : probe.proven) options.config.eglFormats.push_back(fm);
+    }
     options.config.repeatRate = repeatRate;
     options.config.repeatDelayMs = repeatDelay;
     std::string error;
@@ -299,6 +305,9 @@ jstring nativeStart(JNIEnv* env, jclass, jstring socketRoot, jint user, jfloat d
     gCompositor->post([=](Server& server, Presenter&) { server.seat().setInputDevices(hasTouchScreen, hasStylus); });
     return nullptr;
 }
+
+// gbOS86: the GPU self-test's report (gbos-gpu in logcat), for the boot check (GpuProbeReceiver).
+jstring nativeProbeGpu(JNIEnv* env, jclass) { return env->NewStringUTF(probeGpu().report.c_str()); }
 
 void nativeStop(JNIEnv*, jclass) {
     std::unique_ptr<Compositor> stopping;
@@ -638,6 +647,7 @@ void nativeImeEdit(JNIEnv* env, jclass, jint window, jbyteArray preedit, jint cu
 const JNINativeMethod kMethods[] = {
     {"nativeStart", "(Ljava/lang/String;IFIIILjava/lang/String;II)Ljava/lang/String;", reinterpret_cast<void*>(nativeStart)},
     {"nativeStop", "()V", reinterpret_cast<void*>(nativeStop)},
+    {"nativeProbeGpu", "()Ljava/lang/String;", reinterpret_cast<void*>(nativeProbeGpu)},
     {"nativeAttach", "(ILandroid/view/SurfaceControl;II)V", reinterpret_cast<void*>(nativeAttach)},
     {"nativeResize", "(III)V", reinterpret_cast<void*>(nativeResize)},
     {"nativeDetach", "(I)V", reinterpret_cast<void*>(nativeDetach)},
