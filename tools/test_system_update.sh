@@ -197,8 +197,9 @@ mk_src "$T/sy" 16000001 vy; sed -i 's/^gbos_sysupdate_stage0$/: no hook/' "$T/sy
 install_set "$B1"; _s=$(snap); inbox "$B2"; mkdir -p "$G/logs/boot-$BOOTN"
 (export SYSUPDATE_TEST_FREE_KB=10; EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI") >/dev/null 2>&1; BOOTN=$((BOOTN + 1))
 check "refused: not enough space to switch" "[ \"\$(snap)\" = \"\$_s\" ] && grep -q 'needs .* KB free' '$G/update/status.txt'"
-install_set "$B1"; cp "$ROOT/usb/sysupdate.pub" "$G/sysupdate.pub"; _s=$(snap); inbox "$B2"
-check "refused: no key installed (the repo's placeholder)" "[ \$(boot) = 0 ] && [ \"\$(snap)\" = \"\$_s\" ] && grep -q 'no signing key' '$G/update/status.txt'"
+# the placeholder as the repo first shipped it (the repo's own file holds a real key: main's, or the lab key on the lab branch)
+install_set "$B1"; printf 'gbos86-sysupdate-key 1\nnone: no signing key is installed\n' > "$G/sysupdate.pub"; _s=$(snap); inbox "$B2"
+check "refused: no key installed (the placeholder)" "[ \$(boot) = 0 ] && [ \"\$(snap)\" = \"\$_s\" ] && grep -q 'no signing key' '$G/update/status.txt'"
 install_set "$B1"; echo SYSUPDATE=0 >> "$G/gbos.cfg"; inbox "$B2"
 check "SYSUPDATE=0 leaves the inbox alone" "[ \$(boot) = 0 ] && [ -n \"\$(ls '$G/update.inbox')\" ] && [ ! -f '$G/update/state' ]"
 
@@ -616,7 +617,8 @@ printf '#!/bin/sh\necho "[    9.6] FAT-fs (sdq2): Volume was not properly unmoun
 rm -f "$RO"/*; SYSUPDATE_TEST=1 SU_PI=$T/rg SU_DMESG="$T/rg/dmesg" SU_DEV=/dev/sdq2 "$BB" sh "$ROOT/usb/sysupdate.sh" report "$RG" "$RO" --desc "$T/rg/desc" --id-file "$T/rg/rid" >/dev/null 2>&1
 rm -rf "$T/rg/y"; mkdir -p "$T/rg/y"; tar -C "$T/rg/y" -xzf "$RO"/*.tar.gz; RY=$(ls -d "$T/rg/y"/gbos86-report-*)
 check "report: volume mounted dirty: the previous boot's open logs are left out and listed" "[ ! -e '$RY/logs/boot-8/kmsg.log' ] && [ -f '$RY/logs/boot-9/kmsg.log' ] && grep -q '^skipped: boot-8/kmsg.log' '$RY/REPORT.md'"
-check "report: info has report_pub (none for the placeholder)" "cp '$ROOT/usb/report.pub' '$RG/report.pub' && SU info '$RG' | grep -qx 'report_pub=none'"
+# the placeholder as the repo first shipped it (usb/report.pub holds the lab report key on the lab branch)
+check "report: info has report_pub (none for the placeholder)" "printf 'gbos86-report-key 1\\nnone: no report key is installed\\n' > '$RG/report.pub' && SU info '$RG' | grep -qx 'report_pub=none'"
 check "report: is a request action, the text file owner-checked" "grep -q '^    report)' '$ROOT/usb/sysupdate.sh' && grep -q 'stat -c %u \"\$_rdf\")\" = \"\$_uid\"' '$ROOT/usb/sysupdate.sh'"
 
 [ $FAILS = 0 ] && { echo SYSTEM_UPDATE_TEST_PASS; exit 0; }
