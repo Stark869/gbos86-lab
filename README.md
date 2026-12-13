@@ -43,6 +43,24 @@ sudo dd if=dist/gbOS86-*.img of=/dev/rdiskN bs=4m status=progress
 ```
 Boot the laptop from the stick (**F12** at the logo, Secure Boot off).
 
+### On Windows (no WSL, no Docker)
+
+Install **Python 3.8+** from [python.org](https://www.python.org/downloads/) (tick *Add python.exe to PATH*), clone or download
+the repository, and run in a Command Prompt or PowerShell (no admin rights needed):
+```bat
+build.cmd                              :: menu: standard or persistent image
+build.cmd --standard                   :: dist\gbOS86-YYYYMMDD.img
+build.cmd --looper --data-size 64      :: dist\gbOS86-looper-YYYYMMDD.img
+build.cmd --dry-run                    :: what it would download
+```
+`build.cmd` runs `tools/build_windows.py`, which does what `build.sh` does with Python alone: the same downloads and sha256 pins
+(read from `build.sh`), busybox straight from Debian's archive instead of through docker, and the GPT, FAT32 and ext4 file
+systems written by `tools/imgfs.py` instead of `sfdisk`/`mkfs.fat`/`mcopy`/`mke2fs`. Files git checked out with CRLF
+(`core.autocrlf`) are put on the stick with LF again. It also runs on macOS/Linux (`python3 tools/build_windows.py`).
+Flash the `.img` with **Rufus** (DD image mode) or **balenaEtcher**. Not available there: `--auto`, `--dualboot`, the
+experimental sensor sub-HAL, and rebuilding the fingerprint HAL (the committed `usb/gbos_fp` is used); about 35 GB free disk
+is needed as on Linux. `tools/test_build_windows.sh` checks its output with the Linux tools.
+
 `./build.sh --dry-run` shows what it would download (Google's 7.7 GB image, ~1 MB busybox, 14 MB of kernel modules and 70 MB of firmware
 from this repo's [release](https://github.com/linuxkid473/gbos-x86/releases)). It streams only the six partitions it needs out of
 Google's zip, so the 19 GB disk image inside is never unpacked. Allow 30 to 60 minutes, mostly the download. Twenty-one machines have been
@@ -300,6 +318,7 @@ driver inside Google's userspace under QEMU.
 | `usb/sysupdate.sh`, `usb/sysupdate.pub` | system updates without the stick: signed bundles, checked and switched in by stage0 (from `early_patch.sh`), rollback; the public key (placeholder until the project's is committed). [`docs/system-update.md`](docs/system-update.md) |
 | `updater-app/` | the gbOS86 Updater app (plain Java, `updater-app/build.sh`): checks the signed feed on GitHub, downloads updates (experimental: a new Google build straight from Google), stages them through a root init service, and checks the system for modifications |
 | `tools/publish_system_update.sh`, `tools/super_parts.py` | publish a signed update on GitHub releases for the app; prove `super.img` can be rebuilt from Google's download |
+| `build.cmd`, `tools/build_windows.py`, `tools/imgfs.py` | build the image on Windows (or anywhere) with Python only: no WSL/docker; pure-Python GPT, FAT32 and ext4 writers |
 | `usb/apex_patch.sh` | binds the patched libcrypto over the APEX copies (run from init.rc) |
 | `usb/gbos.cfg` | user settings: `MODE` (ask/live/install/boot), `DENSITY`, `RESOLUTION`, `LOAD_I915`, ... |
 | `tools/make_gbos86_image.sh` | builds the flashable gbOS86 USB image into `dist/` |
