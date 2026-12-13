@@ -38,6 +38,7 @@ def overview():
 <li><a href="/docs/logs">Logs and debugging</a>: finding out what went wrong.</li>
 <li><a href="/docs/updating">Updating</a>: new gbOS86 builds and new Google builds.</li>
 <li><a href="/docs/building">Building from source</a>.</li>
+<li><a href="/docs/build-windows">Build on Windows</a>: the image on a Windows PC, with Python only.</li>
 <li><a href="/docs/safety">Safety and limits</a>.</li>
 <li><a href="/docs/changelog">Changelog</a>.</li></ol>'''
 
@@ -222,7 +223,7 @@ def updating():
 @doc('building', 'Building from source', 'The outline of building the kernel, payload and image.')
 def building():
     return '''<h1>Building from source</h1>
-<div class="notice warn">The image contains Google's OS, so it is built locally from Google's public recovery image and is not distributed. The source is on <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub</a>. You need a Mac or Linux machine with Docker, Python 3, QEMU for tests, and about 30 GB free.</div>
+<div class="notice warn">The image contains Google's OS, so it is built locally from Google's public recovery image and is not distributed. The source is on <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub</a>. You need a Mac or Linux machine with Docker, Python 3, QEMU for tests, and about 30 GB free. To build only the image on a Windows PC, see <a href="/docs/build-windows">Build on Windows</a>.</div>
 <p>For most people: <code>git clone https://github.com/linuxkid473/gbos-x86 &amp;&amp; cd gbos-x86 &amp;&amp; ./build.sh</code> does steps 1, 2, 8 and 9 below for you (it downloads the prebuilt kernel modules and firmware instead of building them). The full process:</p>
 <ol>
 <li><strong>Google's OS.</strong> Download the Googlebook recovery image from Google's servers and extract the logical partitions (system, vendor, product, system_ext, system_dlkm, vendor_dlkm; slot A) from its <code>super</code> partition.</li>
@@ -235,6 +236,76 @@ def building():
 <li><strong>Payload.</strong> Build the patched libraries, the software Gatekeeper, the installer tools; fetch and trim firmware from linux-firmware and sof-bin.</li>
 <li><strong>Image.</strong> One script assembles a GPT image (EFI partition plus the FAT32 gbos volume) of about 6.7 GB, with a checksum.</li></ol>
 <p>Questions about building go in the <a href="/forum/c/downloads">Downloads &amp; Builds</a> forum or via <a href="/contact">contact</a>.</p>'''
+
+
+@doc('build-windows', 'Build on Windows', 'Build the image on a Windows PC with Python alone: no WSL, no Docker.')
+def build_windows():
+    return """<h1>Build on Windows</h1>
+<p class="lead">Build the gbOS86 image on a Windows 10 or 11 PC with only Python installed: no WSL, no Docker, no administrator rights.</p>
+<div class="toc card"><strong>On this page</strong><a href="#win-need">What you need</a><a href="#win-python">1. Install Python</a><a href="#win-get">2. Get the source</a><a href="#win-build">3. Build</a><a href="#win-flash">4. Flash the stick</a><a href="#win-options">Options</a><a href="#win-limits">What it does not do</a><a href="#win-trouble">If something is wrong</a></div>
+
+<h2 id="win-need">What you need</h2>
+<ul><li>Windows 10 or 11 (64-bit) with <strong>about 35 GB free</strong> on the drive you build on (NTFS).</li>
+<li>A fast, unmetered connection: Google's recovery image alone is 7.7 GB.</li>
+<li><strong>Python 3.8 or newer</strong>; nothing else. Git is optional.</li>
+<li>A USB stick of <strong>8 GB or more</strong> for the standard image (see below for the persistent one), and <a href="https://rufus.ie" rel="noopener" target="_blank">Rufus</a> or <a href="https://etcher.balena.io" rel="noopener" target="_blank">balenaEtcher</a> to write it.</li></ul>
+
+<h2 id="win-python">1. Install Python</h2>
+<p>Download the installer from <a href="https://www.python.org/downloads/" rel="noopener" target="_blank">python.org</a> and run it. On its first screen tick <strong>Add python.exe to PATH</strong>. Check it in a new Command Prompt:</p>
+<pre><code>py --version</code></pre>
+<p>Python 3.8 or newer is fine.</p>
+
+<h2 id="win-get">2. Get the source</h2>
+<p>With Git for Windows:</p>
+<pre><code>git clone https://github.com/linuxkid473/gbos-x86
+cd gbos-x86</code></pre>
+<p>Without Git: on the <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub page</a> choose <b>Code</b>, then <b>Download ZIP</b>. Extract it to a short path such as <code>C:\\gbos-x86</code> and open a Command Prompt there.</p>
+<div class="notice">Git for Windows normally checks text files out with Windows line endings, and the stick's shell scripts break with those. You do not need to change any Git setting: the builder puts those files back on the stick with Linux line endings and says how many it fixed.</div>
+
+<h2 id="win-build">3. Build</h2>
+<p>In a Command Prompt or PowerShell, in the source folder:</p>
+<pre><code>build.cmd</code></pre>
+<p>It asks which image to build:</p>
+<table class="plain"><tr><td><b>1</b></td><td><strong>Standard</strong>: the live USB and installer (<code>dist\\gbOS86-DATE.img</code>, about 6.7 GB). Boots into the gbOS86 menu: live, install or update, boot installed. This is the one the <a href="/docs/install">install guide</a> uses.</td></tr>
+<tr><td><b>2</b></td><td><strong>Persistent</strong>: Android runs from the stick and keeps apps, accounts and settings on it (<code>dist\\gbOS86-looper-DATE.img</code>). You choose the size of <code>/data</code> (default 64 GB); on your PC the file only takes up the space actually used.</td></tr></table>
+<div class="notice warn"><strong>Persistent image: the stick must be larger than the whole image</strong>, about 9 GB plus the <code>/data</code> size (the default 64 GB needs a stick of more than 73 GB). Rufus and Etcher refuse an image larger than the stick. The easy way: build with a small <code>/data</code>, for example <code>build.cmd --looper --data-size 8</code> for a 32 GB stick. On its first boot <code>/data</code> grows by itself to fill the rest of the stick (<code>DATA_GROW</code> in <a href="/docs/configuration">gbos.cfg</a>).</div>
+<p>Before it downloads anything it lists every download, with its source and size, and asks you to confirm. Every download is checked against a pinned SHA-256 checksum, and an interrupted download resumes when you run it again. Allow 30 to 60 minutes, mostly the download. Steps already done are skipped on the next run.</p>
+<p>At the end it prints the image's path and its SHA-256 (also saved next to it as <code>.sha256</code>).</p>
+
+<h2 id="win-flash">4. Flash the stick</h2>
+<ol><li>Open Rufus, select the USB stick under <b>Device</b>, then <b>SELECT</b> the <code>.img</code> from <code>dist\\</code>.</li>
+<li>Click <b>START</b>. If Rufus asks how to write the image, choose <b>DD Image mode</b>. Everything on the stick is erased.</li>
+<li>When it is done, Windows may say it needs to format one of the stick's partitions. Click <b>Cancel</b>: never format them. The persistent image has two Linux partitions that Windows cannot read.</li>
+<li>Eject the stick, then boot the laptop from it (F12 at the logo, Secure Boot off) and follow the <a href="/docs/install">install guide</a>.</li></ol>
+<p>With balenaEtcher: <b>Flash from file</b>, select the image, select the stick, <b>Flash</b>.</p>
+<p>Afterwards the stick's <code>GBOS</code> (or <code>GBOSSYS</code>) drive shows up in Explorer. You can edit <code>gbos\\gbos.cfg</code> there with Notepad and read the boot logs in <code>gbos\\logs\\</code>. Always use <b>Eject</b> before you unplug it.</p>
+
+<h2 id="win-options">Options</h2>
+<table class="spec"><tbody>
+<tr><td><code>build.cmd --standard</code></td><td>The standard image, without the menu.</td></tr>
+<tr><td><code>build.cmd --looper --data-size 8</code></td><td>The persistent image with an 8 GB <code>/data</code> (it grows to fill the stick at first boot).</td></tr>
+<tr><td><code>build.cmd --dry-run</code></td><td>Show what it would download; change nothing.</td></tr>
+<tr><td><code>build.cmd -y</code></td><td>Do not ask before downloading (standard image unless you pick one).</td></tr>
+<tr><td><code>build.cmd --set DENSITY=160</code></td><td>Set a <a href="/docs/configuration">gbos.cfg</a> option in this image only. Repeat for several.</td></tr>
+<tr><td><code>build.cmd --debug-logs</code></td><td>Full logcat and verbose diagnostics, for bug reports.</td></tr>
+<tr><td><code>build.cmd --no-camera-bridge</code></td><td>Leave the Dell Latitude 7320 cameras off.</td></tr>
+<tr><td><code>build.cmd --help</code></td><td>All options.</td></tr></tbody></table>
+
+<h2 id="win-limits">What it does not do</h2>
+<p><code>build.cmd</code> runs <code>tools/build_windows.py</code>, which does what <code>./build.sh</code> does on Mac and Linux, with these differences:</p>
+<ul><li>No <code>--auto</code> (tailoring the image to the PC it is built on) and no <code>--dualboot</code>: they need Linux tools. Build on the laptop itself under Linux for those, or set the options you need with <code>--set</code>.</li>
+<li>The fingerprint driver is the prebuilt one from the repository rather than rebuilt; the experimental Latitude 7320 sensor driver is not included.</li>
+<li>busybox comes straight from Debian's archive (<code>deb.debian.org</code>) instead of through Docker. Its checksum is checked against Debian's package index.</li>
+<li>The image's file systems are written by the builder itself (<code>tools/imgfs.py</code>) instead of <code>mkfs.fat</code>, <code>mcopy</code>, <code>sfdisk</code> and <code>mke2fs</code>. The layout is the same.</li></ul>
+
+<h2 id="win-trouble">If something is wrong</h2>
+<ul><li><strong><code>Python 3 is needed</code></strong> or <strong><code>'py' is not recognized</code></strong>: reinstall Python with <b>Add python.exe to PATH</b> ticked, then open a new Command Prompt.</li>
+<li><strong><code>no checksum for build ... recovery.zip yet</code></strong>: Google has not published the recovery image of the build gbOS86 currently targets, so it cannot be downloaded and checked yet. This happens on every platform; ask in the <a href="/forum/c/downloads">Downloads &amp; Builds</a> forum.</li>
+<li><strong><code>download failed</code></strong> or <strong><code>checksum mismatch</code></strong>: run <code>build.cmd</code> again; it resumes, and a damaged file has already been deleted. Behind a company proxy, set it in Windows' proxy settings.</li>
+<li><strong>Not enough disk space</strong>: build on a drive with 35 GB free. After a successful build you can delete <code>lapis\\parts</code> (about 8 GB) if you will not build again soon.</li>
+<li><strong>Antivirus</strong>: real-time scanning slows the multi-gigabyte writes. If it quarantines a file under <code>usb\\</code>, the build or the stick will be incomplete; allow the source folder and run it again.</li>
+<li><strong>The stick does not boot</strong>: check you wrote the image with Rufus or Etcher and did not copy the <code>.img</code> file onto the stick. Then see the <a href="/docs/install#trouble">install guide's troubleshooting</a>.</li></ul>
+<p>Ask in <a href="/forum/c/downloads">Downloads &amp; Builds</a> with the last lines the builder printed.</p>"""
 
 
 @doc('safety', 'Safety and limits', 'What can go wrong, and what this is not.')
