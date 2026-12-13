@@ -287,7 +287,7 @@ def guide(req):
 <li>For installing: a laptop with an <strong>internal NVMe SSD</strong> that you are happy to erase, and a backup of anything on it. Live mode touches nothing and works without NVMe.</li></ul>
 
 <h2 id="flash">1. Flash the stick</h2>
-<p>Write the whole <code>.img</code> file to the USB stick (not copy it as a file). With balenaEtcher: Flash from file, select the image, select the stick, Flash. On macOS or Linux:</p>
+<p>Write the whole <code>.img</code> file to the USB stick (not copy it as a file). With balenaEtcher: Flash from file, select the image, select the stick, Flash. With Rufus on Windows: select the stick and the image, START, and choose <b>DD Image mode</b> if it asks; cancel any Windows offer to format the stick afterwards (built it on Windows? see <a href="/docs/build-windows">Build on Windows</a>). On macOS or Linux:</p>
 <pre><code>sudo dd if=gbOS86.img of=/dev/rdiskN bs=4m   # macOS (check N with diskutil list)
 sudo dd if=gbOS86.img of=/dev/sdX bs=4M status=progress   # Linux</code></pre>
 
@@ -346,7 +346,9 @@ def download(req):
 <pre><code>git clone https://github.com/linuxkid473/gbos-x86 &amp;&amp; cd gbos-x86
 ./build.sh</code></pre>
 <p>The script asks before downloading anything, then: fetches Google's public recovery image (7.7 GB) and extracts only the six partitions gbOS86 needs, gets a small busybox, the kernel modules and the firmware, and assembles <code>dist/gbOS86-DATE.img</code> (about 6.7 GB). Flash it to a USB stick of 8 GB or more (balenaEtcher, Rufus or <code>dd</code>), boot it, and follow the <a href="/docs/install">install guide</a>. <code>./build.sh --dry-run</code> shows what it would download.</p>
-<p>You need a Mac or Linux machine with Docker (running), Python 3 and about 35 GB free. The tools, the kernel patches and the full build notes are in the <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">open-source repository on GitHub</a>. It does not contain Google's OS images, which you download yourself; it does include the small set of patched Google libraries the build needs. Ask in the <a href="/forum/c/downloads">Downloads &amp; Builds</a> forum or on Discord if you get stuck.</p>
+<h2>On Windows</h2>
+<p>Install <a href="https://www.python.org/downloads/" rel="noopener" target="_blank">Python 3</a> (tick <em>Add python.exe to PATH</em>), get the source (<code>git clone</code> or <b>Download ZIP</b> on GitHub) and run <code>build.cmd</code> in its folder. No WSL, Docker or administrator rights are needed. Step by step: <a href="/docs/build-windows">Build on Windows</a>.</p>
+<p>On a Mac or Linux, <code>./build.sh</code> needs Docker (running), Python 3 and about 35 GB free. On Windows, <code>build.cmd</code> needs only Python and the same disk space. The tools, the kernel patches and the full build notes are in the <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">open-source repository on GitHub</a>. It does not contain Google's OS images, which you download yourself; it does include the small set of patched Google libraries the build needs. Ask in the <a href="/forum/c/downloads">Downloads &amp; Builds</a> forum or on Discord if you get stuck.</p>
 <h2>What is inside</h2>
 <table class="spec"><tbody><tr><td>Kernel</td><td>Linux 6.18 (Android common), CPU-instruction emulation, Intel i915 with colour fixes, about 400 driver modules.</td></tr>
 <tr><td>Patched</td><td>libz and libcrypto without SHA-NI, bound before the first partition mounts so boot is not slowed by trapped instructions.</td></tr>
