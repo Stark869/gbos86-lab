@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,21 @@ import org.lineageos.pcterminal.core.Formats
 fun InstallPage(ui: TerminalUi, viewModel: TerminalViewModel) {
     var chosen by remember { mutableStateOf<DistroImage?>(null) }
     var name by remember { mutableStateOf("") }
+    // gbOS86: a finished install left the form showing its name, which the new container now holds, so it said
+    // "This name is in use" while the container started (laptop, lab 87). Running then null = done: clear the
+    // form. A failure keeps it (Failed comes between), to change the name and try again.
+    var wasRunning by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.install) {
+        when (ui.install) {
+            is InstallState.Running -> wasRunning = true
+            null -> if (wasRunning) {
+                wasRunning = false
+                chosen = null
+                name = ""
+            }
+            else -> wasRunning = false
+        }
+    }
     InstallFailureDialog(ui.install, viewModel::onInstallFailureShown)
     Page {
         (ui.install as? InstallState.Running)?.let { running ->
