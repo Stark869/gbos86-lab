@@ -471,7 +471,7 @@ def make_image(usb, args, super_img, super_layout):
     say('assembling files (%s mode)' % args.type)
     efi_tree, sys_tree = stage_tree(usb, args, super_img, super_layout)
     if args.type == 'looper':
-        parts = [('GBOS_EFI', imgfs.ESP_TYPE, 512, 'fat', efi_tree), ('GBOSSYS', imgfs.BASIC_DATA_TYPE, 8192, 'fat', sys_tree),
+        parts = [('GBOS_EFI', imgfs.ESP_TYPE, 512, 'fat', efi_tree), ('GBOSSYS', imgfs.BASIC_DATA_TYPE, 12288, 'fat', sys_tree),
                  ('GBOS_META', imgfs.LINUX_FS_TYPE, 64, 'ext4', None),
                  ('GBOS_DATA', imgfs.LINUX_FS_TYPE, args.data_size * 1024, 'ext4', None)]
         labels = {'GBOS_EFI': 'GBOS_EFI', 'GBOSSYS': 'GBOSSYS'}

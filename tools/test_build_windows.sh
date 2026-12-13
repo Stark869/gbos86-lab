@@ -95,9 +95,15 @@ if build looper 2; then
   IMG=$(tail -1 "$T/build-looper.log")
   sfdisk --verify "$IMG" >/dev/null 2>&1 && ok "looper: GPT verifies" || bad "looper: sfdisk --verify"
   for nm in GBOS_EFI GBOSSYS GBOS_META GBOS_DATA; do sfdisk -d "$IMG" | grep -q "name=\"$nm\"" || bad "looper: no partition $nm"; done
+  sfdisk -d "$IMG" | grep -q 'size= *25165824, type=EBD0A0A2.*name="GBOSSYS"' && ok "looper: GBOSSYS 12 GiB (as install.sh; room for a second super.img)" \
+    || bad "looper: GBOSSYS is not 12 GiB"
   part "$IMG" 1 "$T/p1.fat"; part "$IMG" 2 "$T/p2.fat"; part "$IMG" 3 "$T/p3"; part "$IMG" 4 "$T/p4"
   check_fat "$T/p1.fat" GBOS_EFI "looper p1"; check_fat "$T/p2.fat" GBOSSYS "looper p2"
   mcopy -n -i "$T/p2.fat" ::/gbos/gbos.cfg "$T/cfg" && grep -qx 'MODE=boot' "$T/cfg" && ok "looper: MODE=boot" || bad "looper: MODE"
+  if [ -f "$ROOT/usb/installer/bin/resize2fs" ]; then
+    mcopy -n -i "$T/p2.fat" ::/gbos/installer/bin/resize2fs "$T/rz" && cmp -s "$T/rz" "$ROOT/usb/installer/bin/resize2fs" \
+      && ok "looper: resize2fs on the stick (hook.sh DATA_GROW)" || bad "looper: resize2fs missing from gbos/installer/bin"
+  fi
   e2fsck -fn "$T/p3" >/dev/null 2>&1 && ok "looper: GBOS_META e2fsck clean" || { bad "GBOS_META e2fsck"; e2fsck -fn "$T/p3"; }
   e2fsck -fn "$T/p4" >/dev/null 2>&1 && ok "looper: GBOS_DATA e2fsck clean" || { bad "GBOS_DATA e2fsck"; e2fsck -fn "$T/p4"; }
   [ "$(dd if="$T/p4" bs=1 skip=1144 count=9 status=none)" = GBOS_DATA ] && ok "looper: ext4 label GBOS_DATA (stage0 ext4_label)" \

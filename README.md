@@ -361,13 +361,13 @@ Booting shows the **gbOS86 boot menu** with a 10-second timeout:
 #### 2. Looper Persistent Image (`gbOS86-looper-YYYYMMDD.img`)
 Creates a full portable install directly inside the flash drive image, matching the internal disk layout:
 - **p1 (`GBOS_EFI`)**: 512 MiB FAT32 ESP.
-- **p2 (`GBOSSYS`)**: 8 GiB FAT32 (`super.img`, firmware, modules, `MODE=boot`).
+- **p2 (`GBOSSYS`)**: 12 GiB FAT32 (`super.img`, firmware, modules, `MODE=boot`; as `install.sh`, room for the Updater app to stage a second `super.img`).
 - **p3 (`GBOS_META`)**: 64 MiB ext4 (`/metadata`).
 - **p4 (`GBOS_DATA`)**: `--data-size` GiB ext4 (`/data`; default 8), grown to fill the stick at its first boot.
 
 > **Sparse capacity on host vs physical drive size:**
 > On the host file system, the image is created as a sparse file: the userdata partition only occupies its ext4 metadata on disk, so the `.img` file is only **~6.5 GB** physically whatever `--data-size` is.
-> However, when writing to a physical USB drive (`dd`, Rufus, Etcher), the drive must be larger than the whole image: about 9 GB plus `--data-size`. The default **8 GB** fits a **32 GB or larger stick**; on a **16 GB stick** use `--data-size 6`.
+> However, when writing to a physical USB drive (`dd`, Rufus, Etcher), the drive must be larger than the whole image: about 13 GB plus `--data-size`. The default **8 GB** needs a **32 GB or larger stick** (a 16 GB stick only takes `--data-size 1`, too small for the Updater app, which needs about 4 GB free on `/data` while it downloads).
 > There is no need to match the stick: at the first boot `hook.sh` grows `GBOS_DATA` to the end of the USB stick when at least 1 GiB is free after it (`DATA_GROW=auto` in `gbos.cfg`; `DATA_GROW=0` turns it off).
 
 ### Install to the internal disk (NVMe, eMMC or SATA)
@@ -383,17 +383,17 @@ When installing onto a drive with existing operating systems (Windows or Linux),
 
 - **1) Dual-Boot (Recommended — alongside Windows or Linux):**
   > [!IMPORTANT]
-  > **Unallocated Free Space Required:** Dual-boot requires unallocated (unpartitioned) space on the target disk (at least 20–24 GB recommended; 8 GB for the `GBOSSYS` system partition + remaining space for `GBOS_DATA` userdata).
+  > **Unallocated Free Space Required:** Dual-boot requires unallocated (unpartitioned) space on the target disk (at least 20–24 GB recommended; 12 GB for the `GBOSSYS` system partition + remaining space for `GBOS_DATA` userdata).
   >
   > - **Windows:** Open *Disk Management* (`diskmgmt.msc`), right-click your `C:` partition, select **Shrink Volume**, and specify at least `24000` MB (24 GB) to leave as unallocated space.
   > - **Linux:** Use GParted or `parted` to shrink an existing partition and leave unallocated space at the end of the disk.
   >
-  > The installer preserves all existing OS partitions and the shared EFI system partition. It creates `GBOSSYS` (8 GB FAT32) and `GBOS_DATA` (ext4) within the unallocated space.
+  > The installer preserves all existing OS partitions and the shared EFI system partition. It creates `GBOSSYS` (12 GB FAT32) and `GBOS_DATA` (ext4) within the unallocated space.
   > - **Linux / GRUB:** Automatically adds `Googlebook OS (gbOS86)` to your GRUB menu (via `custom.cfg`) without menu duplicates.
   > - **Startup menu (rEFInd):** Windows Boot Manager (the blue menu) cannot start the gbOS86 kernel (0xc000007b). The installer copies `Setup-Boot-Menu.bat`, `Restart-to-gbOS86.bat` and a `refind` folder into the EFI partition (`\EFI\gbos86\`; they are also in `gbos/` on the stick). Run `Setup-Boot-Menu.bat` as Administrator in Windows from a folder that also holds `refind`: it installs rEFInd 0.14.2 (`tools/fetch_refind.sh`, sha256-pinned) to `\EFI\refind\`, puts it first in the UEFI startup order, keeps a "Googlebook OS (gbOS86)" F12 entry, and removes gbOS86 items from the blue menu. The menu (Windows default, 5 s) is `\EFI\refind\refind.conf`; your edits survive re-running the script. `Restart-to-gbOS86.bat` restarts straight into gbOS86 once.
 
 - **2) Full clean install (Erases entire disk):**
-  Lays out the entire disk cleanly: `GBOS_EFI` 512M (ESP), `GBOSSYS` 8G FAT32 (system), `GBOS_META` 64M ext4, and `GBOS_DATA` (remaining space for user apps/data). To prevent accidental data loss, it requires confirming by typing the drive's serial number.
+  Lays out the entire disk cleanly: `GBOS_EFI` 512M (ESP), `GBOSSYS` 12G FAT32 (system), `GBOS_META` 64M ext4, and `GBOS_DATA` (remaining space for user apps/data). To prevent accidental data loss, it requires confirming by typing the drive's serial number.
 
 - **3) Start Live Desktop:**
   Configures a one-time live session in RAM without writing to the disk.

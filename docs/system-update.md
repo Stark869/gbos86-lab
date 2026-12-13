@@ -42,7 +42,7 @@ brought a **new Google build** and Android already ran it, Android may have upgr
 with it. Then the laptop stays on the new set and `status.txt` says so. Use the stick's menu 1, or create an empty file
 `gbos/update/rollback-request` on GBOSSYS (from Windows or the stick) to go back anyway.
 
-**Space.** GBOSSYS is 8 GiB and holds one system set (about 4.5 GB) plus logs. A bundle carries only the files that changed, but a
+**Space.** GBOSSYS is 12 GiB (installs and persistent images made from 2026-12; older ones have 8 GiB, too small for a second `super.img`) and holds one system set (about 4.5 GB) plus logs. A bundle carries only the files that changed, but a
 new Google build includes the 3.7 GB `super.img`, which needs about 3.8 GB free next to the current set. If it does not fit, the
 app (tick "delete old boot logs") or `stage --prune-logs` deletes the oldest `logs/boot-N` folders, never the newest three. Or copy
 the logs off and delete them yourself, or update with the stick's menu 1. Nothing deletes logs unless you ask.

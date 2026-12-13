@@ -248,7 +248,7 @@ def build_windows():
 <ul><li>Windows 10 or 11 (64-bit) with <strong>about 35 GB free</strong> on the drive you build on (NTFS).</li>
 <li>A fast, unmetered connection: Google's recovery image alone is 7.7 GB.</li>
 <li><strong>Python 3.8 or newer</strong>; nothing else. Git is optional.</li>
-<li>A USB stick of <strong>8 GB or more</strong> for the standard image (see below for the persistent one), and <a href="https://rufus.ie" rel="noopener" target="_blank">Rufus</a> or <a href="https://etcher.balena.io" rel="noopener" target="_blank">balenaEtcher</a> to write it.</li></ul>
+<li>A USB stick of <strong>8 GB or more</strong> for the standard image, <strong>32 GB or more</strong> for the persistent one, and <a href="https://rufus.ie" rel="noopener" target="_blank">Rufus</a> or <a href="https://etcher.balena.io" rel="noopener" target="_blank">balenaEtcher</a> to write it.</li></ul>
 
 <h2 id="win-python">1. Install Python</h2>
 <p>Download the installer from <a href="https://www.python.org/downloads/" rel="noopener" target="_blank">python.org</a> and run it. On its first screen tick <strong>Add python.exe to PATH</strong>. Check it in a new Command Prompt:</p>
@@ -267,8 +267,8 @@ cd gbos-x86</code></pre>
 <pre><code>build.cmd</code></pre>
 <p>It asks which image to build:</p>
 <table class="plain"><tr><td><b>1</b></td><td><strong>Standard</strong>: the live USB and installer (<code>dist\\gbOS86-DATE.img</code>, about 6.7 GB). Boots into the gbOS86 menu: live, install or update, boot installed. This is the one the <a href="/docs/install">install guide</a> uses.</td></tr>
-<tr><td><b>2</b></td><td><strong>Persistent</strong>: Android runs from the stick and keeps apps, accounts and settings on it (<code>dist\\gbOS86-looper-DATE.img</code>). You choose the size of <code>/data</code> (default 8 GB); it grows to fill the stick at the first boot, and on your PC the file only takes up the space actually used.</td></tr></table>
-<div class="notice warn"><strong>Persistent image: the stick must be larger than the whole image</strong>, about 9 GB plus the <code>/data</code> size. Rufus and Etcher refuse an image larger than the stick. The default 8 GB fits a stick of 32 GB or more; for a 16 GB stick build with <code>build.cmd --looper --data-size 6</code>. On its first boot <code>/data</code> grows by itself to fill the rest of the stick (<code>DATA_GROW</code> in <a href="/docs/configuration">gbos.cfg</a>), so there is no need to build a bigger one.</div>
+<tr><td><b>2</b></td><td><strong>Persistent</strong>: Android runs from the stick and keeps apps, accounts and settings on it (<code>dist\\gbOS86-looper-DATE.img</code>). You choose the size of <code>/data</code> (default 8 GB); it grows to fill the stick at the first boot, and on your PC the file only takes up the space actually used. Needs a stick of <strong>32 GB or more</strong>.</td></tr></table>
+<div class="notice warn"><strong>Persistent image: the stick must be larger than the whole image</strong>, about 13 GB plus the <code>/data</code> size (the system partition is 12 GB, so the updater has room for a new Google build). Rufus and Etcher refuse an image larger than the stick. The default 8 GB fits a stick of 32 GB or more; a 16 GB stick is too small for the persistent image (use the standard one). On its first boot <code>/data</code> grows by itself to fill the rest of the stick (<code>DATA_GROW</code> in <a href="/docs/configuration">gbos.cfg</a>), so there is no need to build a bigger one.</div>
 <p>Before it downloads anything it lists every download, with its source and size, and asks you to confirm. Every download is checked against a pinned SHA-256 checksum, and an interrupted download resumes when you run it again. Allow 30 to 60 minutes, mostly the download. Steps already done are skipped on the next run.</p>
 <p>At the end it prints the image's path and its SHA-256 (also saved next to it as <code>.sha256</code>).</p>
 
@@ -283,7 +283,7 @@ cd gbos-x86</code></pre>
 <h2 id="win-options">Options</h2>
 <table class="spec"><tbody>
 <tr><td><code>build.cmd --standard</code></td><td>The standard image, without the menu.</td></tr>
-<tr><td><code>build.cmd --looper --data-size 6</code></td><td>The persistent image with a 6 GB <code>/data</code>, for a 16 GB stick (default 8; it grows to fill the stick at first boot).</td></tr>
+<tr><td><code>build.cmd --looper --data-size 16</code></td><td>The persistent image with a 16 GB <code>/data</code> (default 8; either way it grows to fill the stick at first boot).</td></tr>
 <tr><td><code>build.cmd --dry-run</code></td><td>Show what it would download; change nothing.</td></tr>
 <tr><td><code>build.cmd -y</code></td><td>Do not ask before downloading (standard image unless you pick one).</td></tr>
 <tr><td><code>build.cmd --set DENSITY=160</code></td><td>Set a <a href="/docs/configuration">gbos.cfg</a> option in this image only. Repeat for several.</td></tr>
