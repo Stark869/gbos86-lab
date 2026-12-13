@@ -2088,6 +2088,18 @@ if [ "$DEVICE_MODEL" = "auto" ]; then
     DEVICE_MODEL=""
   fi
 fi
+# DEVICE_SERIAL (gbos.cfg, opt-in): ro.serialno / ro.boot.serialno, which are otherwise unknown here. auto = the laptop's DMI serial.
+# Only letters and digits are kept. The serial itself is never logged (logs go into reports).
+if [ "${DEVICE_SERIAL:-}" = "auto" ]; then
+  DEVICE_SERIAL=$(cat /sys/class/dmi/id/product_serial 2>/dev/null)
+  DEVICE_SERIAL=$(printf '%s' "$DEVICE_SERIAL" | tr -cd 'A-Za-z0-9')
+  case "$DEVICE_SERIAL" in
+    None|Defaultstring|DefaultString|SystemSerialNumber|TobefilledbyOEM|ToBeFilledByOEM|0|00000000) DEVICE_SERIAL="" ;;
+  esac
+  command -v log >/dev/null 2>&1 && { [ -n "$DEVICE_SERIAL" ] && log "hook: DEVICE_SERIAL=auto: DMI serial used (${#DEVICE_SERIAL} chars)" || log "hook: DEVICE_SERIAL=auto: no usable DMI serial"; }
+else
+  DEVICE_SERIAL=$(printf '%s' "${DEVICE_SERIAL:-}" | tr -cd 'A-Za-z0-9')
+fi
 DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_color_display=|^ro.surface_flinger.has_HDR_display='
 [ "$GPU_SW" = 1 ] && DROP="$DROP|^ro.surface_flinger.supports_background_blur=|^persist.sys.sf.disable_blurs=|^ro.launcher.blur.appLaunch=|^ro.vendor.hwc.use_overlay_planes=|^vendor.hwc.drm.use_overlay_planes=|^vendor.hwc.drm.scale_with_gpu=|^vendor.hwc.drm.enable_color_pipeline=|^ro.hwui.use_vulkan=|^ro.surface_flinger.default_composition_pixel_format=|^debug.renderengine.backend=|^debug.renderengine.graphite=|^debug.renderengine.graphite_desktop_optin=|^debug.renderengine.vulkan=|^ro.hwui.render_ahead=|^ro.surface_flinger.max_frame_buffer_acquired_buffers=|^debug.sf.enable_gl_backpressure="   # blur on the CPU is far too slow
 # drm_hwcomposer logs at VERBOSE on every frame on i915 ("Missing optional LOG_GAMMA_LUT property, falling back to
@@ -2123,6 +2135,7 @@ gbos_night_light_props() {
 # --- end night light ---
 gbos_night_light_drop
 [ -n "$DEVICE_MODEL" ] && DROP="$DROP|^ro.product.model=|^ro.product.vendor.model=|^ro.product.marketname=|^ro.product.vendor.marketname="
+[ -n "$DEVICE_SERIAL" ] && DROP="$DROP|^ro.serialno=|^ro.boot.serialno="
 { grep -v -E "$DROP" /new/vendor/build.prop
   echo "ro.surface_flinger.has_wide_color_display=false"
   echo "ro.surface_flinger.has_HDR_display=false"
@@ -2206,6 +2219,10 @@ gbos_night_light_drop
     echo "ro.product.vendor.model=$DEVICE_MODEL"
     echo "ro.product.marketname=$DEVICE_MODEL"
     echo "ro.product.vendor.marketname=$DEVICE_MODEL"
+  fi
+  if [ -n "$DEVICE_SERIAL" ]; then
+    echo "ro.serialno=$DEVICE_SERIAL"
+    echo "ro.boot.serialno=$DEVICE_SERIAL"
   fi
   case "${WIFI_COUNTRY:-}" in
     [A-Z][A-Z]) echo "ro.boot.wificountrycode=$WIFI_COUNTRY" ;;
