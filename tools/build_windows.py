@@ -123,11 +123,47 @@ def fetch(url, dest, want_sha, tries=5):
                 die('download failed: %s (%s)' % (url, e))
             print('\n   retrying (%s)' % e, flush=True)
             time.sleep(3 * attempt)
-    got = sha256(part)
-    if got != want_sha:
+    # want_sha None: recovery.zip of a build ported from Google's delta OTA (no file checksum); its partitions are checked after
+    # extraction against lapis/parts.sha256 instead (read_parts_pin / check_parts).
+    if want_sha is not None and sha256(part) != want_sha:
         os.remove(part)
         die('checksum mismatch for %s (file deleted, run again)' % url)
     os.replace(part, dest)
+
+
+def read_parts_pin():
+    """lapis/parts.sha256 (tools/pin_parts.sh): {'system_a.img': (sha256, bytes), ...} and the Google build id in its header."""
+    pin, bid = {}, None
+    try:
+        lines = open(os.path.join(ROOT, 'lapis', 'parts.sha256'), encoding='utf-8').read().splitlines()
+    except OSError:
+        return pin, bid
+    for ln in lines:
+        m = re.match(r'# Google build (\S+):', ln)
+        if m:
+            bid = m.group(1)
+        f = ln.split()
+        if len(f) == 3 and re.fullmatch(r'[0-9a-f]{64}', f[0]) and f[1].isdigit():
+            pin[f[2]] = (f[0], int(f[1]))
+    return pin, bid
+
+
+def check_parts(parts_dir, pin):
+    """Like tools/pin_parts.sh --check: every partition's size and sha256 against the pin. Prints each; True when all match."""
+    ok = True
+    for p in PARTS:
+        n = p + '.img'
+        path = os.path.join(parts_dir, n)
+        if n not in pin:
+            print('   %s: not in lapis/parts.sha256' % n); ok = False; continue
+        if not os.path.isfile(path):
+            print('   %s: missing' % n); ok = False; continue
+        if os.path.getsize(path) != pin[n][1]:
+            print('   %s: %d bytes, expected %d' % (n, os.path.getsize(path), pin[n][1])); ok = False; continue
+        if sha256(path) != pin[n][0]:
+            print('   %s: sha256 differs from lapis/parts.sha256' % n); ok = False; continue
+        print('   %s: ok' % n)
+    return ok
 
 
 def safe_extract(tar_path, dest):
@@ -573,8 +609,12 @@ def main():
                      if os.path.isfile(os.path.join(ROOT, d, 'super.img')) and os.path.isfile(os.path.join(ROOT, d, 'super.layout'))),
                     None)
     parts_dir = os.path.join(ROOT, 'lapis', 'parts')
+    pin, pin_bid = read_parts_pin()
+    # sizes against lapis/parts.sha256 (cheap): partitions of another Google build (an older checkout) are extracted again
     have_parts = prebuilt or all(os.path.isfile(os.path.join(parts_dir, p + '.img')) and
-                                 os.path.getsize(os.path.join(parts_dir, p + '.img')) for p in PARTS)
+                                 os.path.getsize(os.path.join(parts_dir, p + '.img')) and
+                                 os.path.getsize(os.path.join(parts_dir, p + '.img')) == pin.get(p + '.img', (None, -1))[1]
+                                 for p in PARTS)
     have_swr = os.path.isfile(os.path.join(usb, 'patched', 'vulkan.swiftshader.so'))
     have_ksu = os.path.isfile(os.path.join(usb, 'ksu', 'manager.apk')) and os.path.isfile(os.path.join(usb, 'ksu', 'ksud'))
     have_fw = os.path.isfile(os.path.join(usb, 'firmware', 'rtl_nic', 'rtl8168h-2.fw'))
@@ -612,15 +652,25 @@ def main():
 
     if not have_parts:
         say("1/4 Google's OS image")
-        zsha = open(os.path.join(ROOT, 'lapis', 'recovery.zip.sha256'), encoding='utf-8').read().split()[0]
-        if not re.fullmatch(r'[0-9a-f]{64}', zsha):
-            die("no checksum for build %s's recovery.zip yet (lapis/recovery.zip.sha256): Google has not published it; "
-                'tools/ota_apply.py makes lapis/parts from the delta (porting.md)' % lb.get('BUILD_ID', '?'))
+        # What is checked is each extracted partition, against lapis/parts.sha256 (a build ported from Google's delta OTA has no
+        # recovery.zip checksum). lapis/recovery.zip.sha256, when it holds one, is checked as well. Same as build.sh.
+        if pin_bid != lb.get('BUILD_ID') or not pin:
+            die('lapis/parts.sha256 is not for Google build %s (tools/pin_parts.sh, porting.md)' % lb.get('BUILD_ID', '?'))
+        try:
+            zsha = open(os.path.join(ROOT, 'lapis', 'recovery.zip.sha256'), encoding='utf-8').read().split()[0]
+        except (OSError, IndexError):
+            zsha = ''
         zpath = os.path.join(ROOT, 'lapis', 'recovery.zip')
-        fetch(google, zpath, zsha)
+        fetch(google, zpath, zsha if re.fullmatch(r'[0-9a-f]{64}', zsha) else None)
+        shutil.rmtree(parts_dir, ignore_errors=True)
         r = subprocess.run([sys.executable, os.path.join(HERE, 'fetch_google_parts.py'), zpath, parts_dir] + PARTS)
         if r.returncode:
-            die('extracting the partitions failed')
+            die('extracting the partitions from lapis/recovery.zip failed')
+        if not check_parts(parts_dir, pin):
+            shutil.rmtree(parts_dir, ignore_errors=True)
+            os.remove(zpath)
+            die("Google's recovery image does not hold the partitions this version of gbOS86 was made for "
+                '(lapis/parts.sha256): deleted it; run again, and report it if it happens again')
         if os.environ.get('KEEP_ZIP') != '1':
             os.remove(zpath)
     else:

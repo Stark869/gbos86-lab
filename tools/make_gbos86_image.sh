@@ -313,7 +313,9 @@ else
 fi
 
 rm -rf "$STAGE"
-(cd "$OUT" && shasum -a 256 "$NAME.img" > "$NAME.img.sha256" && cat "$NAME.img.sha256")
+# sha256sum (Linux, where shasum may be missing); shasum -a 256 elsewhere (macOS). Same output format.
+if command -v sha256sum >/dev/null 2>&1; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
+(cd "$OUT" && $SHA256 "$NAME.img" > "$NAME.img.sha256" && cat "$NAME.img.sha256")
 echo "Logical size:  $(ls -lh "$IMG" | awk '{print $5}')"
 echo "Physical size: $(du -sh "$IMG" | awk '{print $1}') (sparse image)"
 ls -la "$IMG"
