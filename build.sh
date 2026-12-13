@@ -4,7 +4,7 @@
 #   ./build.sh --auto              -> dist/gbOS86-looper-YYYYMMDD.img (auto-detected host hardware profile, MODE=boot)
 #   ./build.sh --standard          -> dist/gbOS86-YYYYMMDD.img (live USB installer, MODE=ask)
 #   ./build.sh --looper            -> dist/gbOS86-looper-YYYYMMDD.img (persistent /data, MODE=boot)
-#   ./build.sh --looper --data-size 32
+#   ./build.sh --looper --data-size 32   (default 8: /data grows to fill the stick at its first boot)
 #   ./build.sh --dualboot --target /dev/sda -> install directly to disk alongside existing Windows/Linux
 #   ./build.sh -y                  don't ask before downloading (uses standard if not specified)
 #   ./build.sh --dry-run           show what would be downloaded and built, change nothing
@@ -26,7 +26,7 @@ cd "$(dirname "$0")"
 YES=0
 DRY=0
 BUILD_TYPE=""
-DATA_GB=64
+DATA_GB=                       # /data in GB: looper default 8 (it grows to fill the stick at first boot), dualboot 64
 AUTO_TAILOR=""
 
 # Parse command line options
@@ -114,10 +114,10 @@ if [ -z "$BUILD_TYPE" ]; then
       ""|1|auto|host)
         BUILD_TYPE="looper"
         AUTO_TAILOR=1
-        printf 'Enter userdata (/data) size in GB (sparse, expands as needed) [default: 64]: '
+        printf 'Enter userdata (/data) size in GB (grows to fill the stick at first boot) [default: 8]: '
         read -r user_sz
         case "$user_sz" in
-          ''|*[!0-9]*) [ -n "$user_sz" ] && echo "Invalid number; using default 64 GB." ;;
+          ''|*[!0-9]*) [ -n "$user_sz" ] && echo "Invalid number; using default 8 GB." ;;
           *) [ "$user_sz" -gt 0 ] && DATA_GB="$user_sz" ;;
         esac
         ;;
@@ -140,10 +140,10 @@ if [ -z "$BUILD_TYPE" ]; then
       4|looper|loopback)
         BUILD_TYPE="looper"
         AUTO_TAILOR=0
-        printf 'Enter userdata (/data) size in GB (sparse, expands as needed) [default: 64]: '
+        printf 'Enter userdata (/data) size in GB (grows to fill the stick at first boot) [default: 8]: '
         read -r user_sz
         case "$user_sz" in
-          ''|*[!0-9]*) [ -n "$user_sz" ] && echo "Invalid number; using default 64 GB." ;;
+          ''|*[!0-9]*) [ -n "$user_sz" ] && echo "Invalid number; using default 8 GB." ;;
           *) [ "$user_sz" -gt 0 ] && DATA_GB="$user_sz" ;;
         esac
         ;;
@@ -305,10 +305,10 @@ if [ "$BUILD_TYPE" = "dualboot" ]; then
   [ $DRY -eq 1 ] && EXTRA_FLAGS="$EXTRA_FLAGS --dry-run"
   [ "$AUTO_TAILOR" = 1 ] && EXTRA_FLAGS="$EXTRA_FLAGS --auto"
   [ "$(uname -s)" = Linux ] || die "--dualboot partitions a disk with Linux tools (sgdisk, lsblk): run it from Linux"
-  sudo env GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/install_dualboot.sh --target "$TARGET_DISK" --data-size "${DATA_GB}G" $EXTRA_FLAGS
+  sudo env GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/install_dualboot.sh --target "$TARGET_DISK" --data-size "${DATA_GB:-64}G" $EXTRA_FLAGS
 else
   say "4/4 building the image ($BUILD_TYPE)"
-  MAKE_FLAGS="--type $BUILD_TYPE --data-size $DATA_GB"
+  MAKE_FLAGS="--type $BUILD_TYPE --data-size ${DATA_GB:-8}"
   [ "$AUTO_TAILOR" = 1 ] && MAKE_FLAGS="$MAKE_FLAGS --auto"
   GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/make_gbos86_image.sh $MAKE_FLAGS
   echo

@@ -33,7 +33,7 @@ You can also pass CLI arguments directly:
 ```sh
 ./build.sh --auto                      # Auto-detect host hardware and build a tailored image
 ./build.sh --standard                  # Standard installer image
-./build.sh --looper --data-size 64     # 64 GB sparse userdata (only ~6.5 GB on host disk)
+./build.sh --looper --data-size 8      # 8 GB /data (the default); grows to fill the stick at first boot
 ```
 
 Then flash the generated `.img` file from `dist/`:
@@ -50,7 +50,7 @@ the repository, and run in a Command Prompt or PowerShell (no admin rights neede
 ```bat
 build.cmd                              :: menu: standard or persistent image
 build.cmd --standard                   :: dist\gbOS86-YYYYMMDD.img
-build.cmd --looper --data-size 64      :: dist\gbOS86-looper-YYYYMMDD.img
+build.cmd --looper --data-size 8       :: dist\gbOS86-looper-YYYYMMDD.img
 build.cmd --dry-run                    :: what it would download
 ```
 `build.cmd` runs `tools/build_windows.py`, which does what `build.sh` does with Python alone: the same downloads and sha256 pins
@@ -363,14 +363,12 @@ Creates a full portable install directly inside the flash drive image, matching 
 - **p1 (`GBOS_EFI`)**: 512 MiB FAT32 ESP.
 - **p2 (`GBOSSYS`)**: 8 GiB FAT32 (`super.img`, firmware, modules, `MODE=boot`).
 - **p3 (`GBOS_META`)**: 64 MiB ext4 (`/metadata`).
-- **p4 (`GBOS_DATA`)**: User-configured capacity (e.g. 64 GiB) ext4 (`/data`).
+- **p4 (`GBOS_DATA`)**: `--data-size` GiB ext4 (`/data`; default 8), grown to fill the stick at its first boot.
 
 > **Sparse capacity on host vs physical drive size:**
-> On the host file system, the image is created as a sparse file: a 64 GB userdata partition only occupies **~150 MB** of ext4 metadata on disk, so the whole `.img` file is only **~6.5 GB** physically.
-> However, when writing directly to a physical USB drive (`dd`), the drive must be large enough to hold all partitions. Choose `--data-size` to match your stick:
-> - **16 GB stick**: `--data-size 6`
-> - **32 GB stick**: `--data-size 20`
-> - **64 GB+ stick**: `--data-size 64` (default)
+> On the host file system, the image is created as a sparse file: the userdata partition only occupies its ext4 metadata on disk, so the `.img` file is only **~6.5 GB** physically whatever `--data-size` is.
+> However, when writing to a physical USB drive (`dd`, Rufus, Etcher), the drive must be larger than the whole image: about 9 GB plus `--data-size`. The default **8 GB** fits a **32 GB or larger stick**; on a **16 GB stick** use `--data-size 6`.
+> There is no need to match the stick: at the first boot `hook.sh` grows `GBOS_DATA` to the end of the USB stick when at least 1 GiB is free after it (`DATA_GROW=auto` in `gbos.cfg`; `DATA_GROW=0` turns it off).
 
 ### Install to the internal disk (NVMe, eMMC or SATA)
 Boot the stick and select option 2 ("Install or update gbOS86 on this laptop's internal SSD"), or set `MODE=install` in `gbos/gbos.cfg`.

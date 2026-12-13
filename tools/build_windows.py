@@ -6,7 +6,7 @@ tools/imgfs.py instead of sfdisk/mkfs.fat/mcopy/mke2fs.
 
   build.cmd                        menu (standard or persistent image)
   build.cmd --standard             dist/gbOS86-YYYYMMDD.img        (live USB installer, MODE=ask/install)
-  build.cmd --looper [--data-size 64]
+  build.cmd --looper [--data-size 8]
                                    dist/gbOS86-looper-YYYYMMDD.img (persistent /data on the stick, MODE=boot)
   build.cmd --dry-run              show what would be downloaded, change nothing
   build.cmd -y                     don't ask before downloading
@@ -528,7 +528,8 @@ def main():
     g = ap.add_mutually_exclusive_group()
     g.add_argument('--standard', dest='type', action='store_const', const='standard')
     g.add_argument('--looper', '--loopback', dest='type', action='store_const', const='looper')
-    ap.add_argument('--data-size', type=int, default=64, help='GB for /data in the looper image (sparse; default 64)')
+    ap.add_argument('--data-size', type=int, default=8,
+                    help='GB for /data in the looper image (default 8; it grows to fill the stick at first boot)')
     ap.add_argument('-y', '--yes', action='store_true')
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--set', action='append', default=os.environ.get('GBOS_CFG_SET', '').split(), metavar='KEY=value')
@@ -554,7 +555,7 @@ def main():
             a = input('Choose [1-2, default: 1]: ').strip()
             args.type = 'looper' if a in ('2', 'looper') else 'standard'
             if args.type == 'looper':
-                s = input('userdata (/data) size in GB (sparse, expands as needed) [default: 64]: ').strip()
+                s = input('userdata (/data) size in GB (grows to fill the stick at first boot) [default: 8]: ').strip()
                 if s.isdigit() and int(s) > 0:
                     args.data_size = int(s)
 

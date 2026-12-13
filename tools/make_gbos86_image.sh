@@ -21,7 +21,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/dist"
 BUILD_TYPE="standard"
-DATA_GB=64
+DATA_GB=8   # GB; /data grows to fill the stick at its first boot (hook.sh, DATA_GROW)
 AUTO_TAILOR=0
 
 # Argument parsing
