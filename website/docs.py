@@ -241,14 +241,14 @@ def building():
 @doc('build-windows', 'Build on Windows', 'Build the image on a Windows PC with Python alone: no WSL, no Docker.')
 def build_windows():
     return """<h1>Build on Windows</h1>
-<p class="lead">Build the gbOS86 image on a Windows 10 or 11 PC with only Python installed: no WSL, no Docker, no administrator rights.</p>
+<p class="lead">Build the gbOS86 image on a Windows 10 or 11 PC with only Python installed: no WSL, no Docker, no administrator rights. It uses the gbOS86 lab beta channel.</p>
 <div class="toc card"><strong>On this page</strong><a href="#win-need">What you need</a><a href="#win-python">1. Install Python</a><a href="#win-get">2. Get the source</a><a href="#win-build">3. Build</a><a href="#win-flash">4. Flash the stick</a><a href="#win-options">Options</a><a href="#win-limits">What it does not do</a><a href="#win-trouble">If something is wrong</a></div>
 
 <h2 id="win-need">What you need</h2>
 <ul><li>Windows 10 or 11 (64-bit) with <strong>about 35 GB free</strong> on the drive you build on (NTFS).</li>
 <li>A fast, unmetered connection: Google's recovery image alone is 7.7 GB.</li>
 <li><strong>Python 3.8 or newer</strong>; nothing else. Git is optional.</li>
-<li>A USB stick of <strong>8 GB or more</strong> for the standard image (see below for the persistent one), and <a href="https://rufus.ie" rel="noopener" target="_blank">Rufus</a> or <a href="https://etcher.balena.io" rel="noopener" target="_blank">balenaEtcher</a> to write it.</li></ul>
+<li>A USB stick of <strong>8 GB or more</strong> for the standard image, <strong>32 GB or more</strong> for the persistent one, and <a href="https://rufus.ie" rel="noopener" target="_blank">Rufus</a> or <a href="https://etcher.balena.io" rel="noopener" target="_blank">balenaEtcher</a> to write it.</li></ul>
 
 <h2 id="win-python">1. Install Python</h2>
 <p>Download the installer from <a href="https://www.python.org/downloads/" rel="noopener" target="_blank">python.org</a> and run it. On its first screen tick <strong>Add python.exe to PATH</strong>. Check it in a new Command Prompt:</p>
@@ -257,9 +257,10 @@ def build_windows():
 
 <h2 id="win-get">2. Get the source</h2>
 <p>With Git for Windows:</p>
-<pre><code>git clone https://github.com/linuxkid473/gbos-x86
-cd gbos-x86</code></pre>
-<p>Without Git: on the <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub page</a> choose <b>Code</b>, then <b>Download ZIP</b>. Extract it to a short path such as <code>C:\\gbos-x86</code> and open a Command Prompt there.</p>
+<pre><code>git clone https://github.com/Stark869/gbos86-lab
+cd gbos86-lab</code></pre>
+<p>Without Git: on the <a href="https://github.com/Stark869/gbos86-lab" rel="noopener" target="_blank">GitHub page</a> choose <b>Code</b>, then <b>Download ZIP</b>. Extract it to a short path such as <code>C:\\gbos86-lab</code> and open a Command Prompt there.</p>
+<div class="notice"><strong>Beta channel.</strong> The Windows builder (<code>build.cmd</code>) comes from <a href="https://github.com/Stark869/gbos86-lab" rel="noopener" target="_blank">gbOS86 lab</a>, the beta channel: new features arrive there first and are tested before they reach the <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">main project</a>. Expect the occasional rough edge, and report problems in the <a href="/forum/c/downloads">Downloads &amp; Builds</a> forum.</div>
 <div class="notice">Git for Windows normally checks text files out with Windows line endings, and the stick's shell scripts break with those. You do not need to change any Git setting: the builder puts those files back on the stick with Linux line endings and says how many it fixed.</div>
 
 <h2 id="win-build">3. Build</h2>
@@ -267,8 +268,8 @@ cd gbos-x86</code></pre>
 <pre><code>build.cmd</code></pre>
 <p>It asks which image to build:</p>
 <table class="plain"><tr><td><b>1</b></td><td><strong>Standard</strong>: the live USB and installer (<code>dist\\gbOS86-DATE.img</code>, about 6.7 GB). Boots into the gbOS86 menu: live, install or update, boot installed. This is the one the <a href="/docs/install">install guide</a> uses.</td></tr>
-<tr><td><b>2</b></td><td><strong>Persistent</strong>: Android runs from the stick and keeps apps, accounts and settings on it (<code>dist\\gbOS86-looper-DATE.img</code>). You choose the size of <code>/data</code> (default 64 GB); on your PC the file only takes up the space actually used.</td></tr></table>
-<div class="notice warn"><strong>Persistent image: the stick must be larger than the whole image</strong>, about 9 GB plus the <code>/data</code> size (the default 64 GB needs a stick of more than 73 GB). Rufus and Etcher refuse an image larger than the stick. The easy way: build with a small <code>/data</code>, for example <code>build.cmd --looper --data-size 8</code> for a 32 GB stick. On its first boot <code>/data</code> grows by itself to fill the rest of the stick (<code>DATA_GROW</code> in <a href="/docs/configuration">gbos.cfg</a>).</div>
+<tr><td><b>2</b></td><td><strong>Persistent</strong>: Android runs from the stick and keeps apps, accounts and settings on it (<code>dist\\gbOS86-looper-DATE.img</code>). You choose the size of <code>/data</code> (default 8 GB); it grows to fill the stick at the first boot, and on your PC the file only takes up the space actually used. Needs a stick of <strong>32 GB or more</strong>.</td></tr></table>
+<div class="notice warn"><strong>Persistent image: the stick must be larger than the whole image</strong>, about 13 GB plus the <code>/data</code> size (the system partition is 12 GB, so the updater has room for a new Google build). Rufus and Etcher refuse an image larger than the stick. The default 8 GB fits a stick of 32 GB or more; a 16 GB stick is too small for the persistent image (use the standard one). On its first boot <code>/data</code> grows by itself to fill the rest of the stick (<code>DATA_GROW</code> in <a href="/docs/configuration">gbos.cfg</a>), so there is no need to build a bigger one.</div>
 <p>Before it downloads anything it lists every download, with its source and size, and asks you to confirm. Every download is checked against a pinned SHA-256 checksum, and an interrupted download resumes when you run it again. Allow 30 to 60 minutes, mostly the download. Steps already done are skipped on the next run.</p>
 <p>At the end it prints the image's path and its SHA-256 (also saved next to it as <code>.sha256</code>).</p>
 
@@ -283,7 +284,7 @@ cd gbos-x86</code></pre>
 <h2 id="win-options">Options</h2>
 <table class="spec"><tbody>
 <tr><td><code>build.cmd --standard</code></td><td>The standard image, without the menu.</td></tr>
-<tr><td><code>build.cmd --looper --data-size 8</code></td><td>The persistent image with an 8 GB <code>/data</code> (it grows to fill the stick at first boot).</td></tr>
+<tr><td><code>build.cmd --looper --data-size 16</code></td><td>The persistent image with a 16 GB <code>/data</code> (default 8; either way it grows to fill the stick at first boot).</td></tr>
 <tr><td><code>build.cmd --dry-run</code></td><td>Show what it would download; change nothing.</td></tr>
 <tr><td><code>build.cmd -y</code></td><td>Do not ask before downloading (standard image unless you pick one).</td></tr>
 <tr><td><code>build.cmd --set DENSITY=160</code></td><td>Set a <a href="/docs/configuration">gbos.cfg</a> option in this image only. Repeat for several.</td></tr>
