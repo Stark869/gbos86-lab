@@ -27,6 +27,7 @@ class AppsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CompositorService.start(this) // in the foreground: allowed even when WaylandApp's own start was refused (gbOS86)
         M3Theme.applyWindowTheme(this)
         val refresh = M3.iconButton(this, R.drawable.ic_refresh, getString(R.string.apps_refresh)) { refresh() }
         val appBar = M3.topAppBar(this, getString(R.string.app_name), 0, null, null, refresh)

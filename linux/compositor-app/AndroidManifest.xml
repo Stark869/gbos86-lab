@@ -37,6 +37,12 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.READ_FRAME_BUFFER" />
 
+    <!-- gbOS86: who may start CompositorService: apps signed with this app's key (gbOS Linux). gbOS Linux declares it
+         too, so it is granted whichever of the two apps is installed first. -->
+    <permission
+        android:name="org.gbos86.wayland.permission.START_COMPOSITOR"
+        android:protectionLevel="signature" />
+
     <!-- SystemUI shows the containers' tray icons through TrayService. -->
     <permission
         android:name="org.gbos86.wayland.permission.TRAY"
@@ -274,9 +280,12 @@
             android:authorities="org.gbos86.wayland.open"
             android:exported="true" />
 
+        <!-- gbOS86: exported for gbOS Linux (org.gbos86.linux), whose terminal starts it when a shell opens. Not
+             exported, a start from that other app was answered "not found" (boot 72). Signature only. -->
         <service
             android:name=".CompositorService"
-            android:exported="false" />
+            android:exported="true"
+            android:permission="org.gbos86.wayland.permission.START_COMPOSITOR" />
 
         <service
             android:name=".TrayService"

@@ -52,13 +52,26 @@ reset; unset THERMAL_HAL; gbos_thermal_hal_select
 [ -n "$GBOS_THERMAL_HAL_RC" ] || bad "unset THERMAL_HAL did not select the open HAL"
 grep -q 'open gbos_thermal_hal selected (THERMAL_HAL=unset, default 1)' "$T/log" || bad "no log line for the unset default"
 THERMAL_HAL=1
-GBOS_THERMAL_HAL_RC=$GBOS_THERMAL_HAL_RC hide /new
-grep -q 'mount --bind /tmp/empty.rc /new/vendor/etc/init/android.hardware.thermal-service.pixel.rc' "$T/mounts" || bad "Google's rc not emptied"
-grep -q "Google's android.hardware.thermal-service.pixel not started" "$T/log" || bad "no hide log line"
+# Google's rc is named after its HAL binary: .pixel up to build 16833189, .desktop since 17068098 (whose .desktop
+# rc the old fixed name missed: both HALs registered, Google's won, boot 72). Whichever is there is emptied.
+for name in pixel desktop; do
+  R=$T/root-$name; mkdir -p "$R/vendor/etc/init"; : > "$R/vendor/etc/init/android.hardware.thermal-service.$name.rc"
+  : > "$R/vendor/etc/init/thermal-symlinks-desktop.rc"
+  reset; gbos_thermal_hal_select; hide "$R"
+  grep -q "mount --bind /tmp/empty.rc $R/vendor/etc/init/android.hardware.thermal-service.$name.rc" "$T/mounts" || bad "Google's $name rc not emptied"
+  [ "$(wc -l < "$T/mounts")" = 1 ] || bad "$name: something else was emptied too: $(cat "$T/mounts")"
+  grep -q "Google's android.hardware.thermal-service.$name not started" "$T/log" || bad "no hide log line ($name)"
+  ! grep -q 'cannot hide\|no Google thermal-service rc' "$T/log" || bad "$name: a failure was logged after a hide"
+done
+# no such rc at all (a renamed HAL again): said so, nothing mounted
+R=$T/root-none; mkdir -p "$R/vendor/etc/init"
+reset; gbos_thermal_hal_select; hide "$R"
+[ ! -s "$T/mounts" ] || bad "mounted with no thermal-service rc"
+grep -q 'no Google thermal-service rc found' "$T/log" || bad "missing rc not logged"
 
 # 4. the hide mount fails: said so in the log
-reset; gbos_thermal_hal_select; FAIL_MOUNT=1 hide /new; FAIL_MOUNT=0
-grep -q 'cannot hide Google.s thermal-service rc' "$T/log" || bad "failed hide not logged"
+reset; gbos_thermal_hal_select; FAIL_MOUNT=1 hide "$T/root-desktop"; FAIL_MOUNT=0
+grep -q 'cannot hide Google.s android.hardware.thermal-service.desktop.rc' "$T/log" || bad "failed hide not logged"
 
 # 5. static wiring
 grep -Eq '^THERMAL_HAL=1$' "$ROOT/usb/gbos.cfg" || bad "usb/gbos.cfg must carry an uncommented THERMAL_HAL=1 (the open HAL is the default)"

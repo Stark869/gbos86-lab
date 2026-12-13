@@ -2,6 +2,7 @@ package org.lineageos.pcterminal
 
 import android.app.Application
 import android.content.Intent
+import android.util.Log
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -206,7 +207,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
      */
     private fun startCompositor() {
         val intent = Intent().setClassName(COMPOSITOR_PACKAGE, COMPOSITOR_SERVICE)
+        // gbOS86: null = not found (the other app missing, invisible or not exported); logged instead of lost.
         runCatching { getApplication<Application>().startService(intent) }
+            .onSuccess { if (it == null) Log.w("PcTerminal", "compositor: $COMPOSITOR_PACKAGE/$COMPOSITOR_SERVICE not found") }
+            .onFailure { Log.w("PcTerminal", "compositor: start refused: $it") }
     }
 
     private fun addTab(tab: TerminalTab) {

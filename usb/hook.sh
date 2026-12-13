@@ -579,15 +579,23 @@ service gbos_thermal_hal /postinstall/gbos/gbos_thermal_hal
     interface aidl android.hardware.thermal.IThermal/default"
   log "hook: thermal HAL: open gbos_thermal_hal selected (THERMAL_HAL=${THERMAL_HAL:-unset, default 1})"
 }
-# $1 = new root. Empties Google's thermal-service rc (its service and the property trigger that starts it).
+# $1 = new root. Empties Google's thermal-service rc (its service and the property trigger that starts it). Its name
+# follows the HAL binary: android.hardware.thermal-service.pixel.rc up to build 16833189, .desktop.rc since 17068098 (the
+# old fixed name missed it: both HALs registered IThermal/default and Google's, started last, won; boot 72). Any name.
 gbos_thermal_hal_hide_google() {
   [ -n "${GBOS_THERMAL_HAL_RC:-}" ] || return 0
   : > /tmp/empty.rc
-  if mount --bind /tmp/empty.rc "$1/vendor/etc/init/android.hardware.thermal-service.pixel.rc"; then
-    log "hook: thermal HAL: Google's android.hardware.thermal-service.pixel not started"
-  else
-    log "hook: thermal HAL: cannot hide Google's thermal-service rc, both HALs will try to register IThermal/default"
-  fi
+  _th_found=0
+  for _th_rc in "$1"/vendor/etc/init/android.hardware.thermal-service.*.rc; do
+    [ -f "$_th_rc" ] || continue
+    _th_found=1; _th_name=${_th_rc##*/}
+    if mount --bind /tmp/empty.rc "$_th_rc"; then
+      log "hook: thermal HAL: Google's ${_th_name%.rc} not started"
+    else
+      log "hook: thermal HAL: cannot hide Google's $_th_name, both HALs will try to register IThermal/default"
+    fi
+  done
+  [ "$_th_found" = 1 ] || log "hook: thermal HAL: no Google thermal-service rc found (vendor/etc/init/android.hardware.thermal-service.*.rc); if Google's HAL starts, both register IThermal/default"
 }
 
 # --- gps service (tested by tools/test_gps.sh and modem/qemu_test.sh) ---

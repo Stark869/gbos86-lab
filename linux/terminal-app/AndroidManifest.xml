@@ -20,6 +20,17 @@
         android:name="org.gbos86.linux.permission.RUN"
         android:protectionLevel="signature" />
 
+    <!-- gbOS86: starting gbOS Linux apps' compositor when a shell opens (TerminalViewModel.startCompositor). Declared here
+         too (same key, same name), so it is granted whichever of the two apps is installed first; <queries> makes the
+         other app visible to this one (package visibility). -->
+    <permission
+        android:name="org.gbos86.wayland.permission.START_COMPOSITOR"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="org.gbos86.wayland.permission.START_COMPOSITOR" />
+    <queries>
+        <package android:name="org.gbos86.wayland" />
+    </queries>
+
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"

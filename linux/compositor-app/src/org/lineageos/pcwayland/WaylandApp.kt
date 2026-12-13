@@ -1,7 +1,6 @@
 package org.lineageos.pcwayland
 
 import android.app.Application
-import android.content.Intent
 
 /** One process per Android user (HSUM: user 10 and up): one compositor, one socket, its windows. */
 class WaylandApp : Application() {
@@ -30,7 +29,7 @@ class WaylandApp : Application() {
         NativeCompositor.listener = windows
         NativeCompositor.trayListener = TrayHub
         InputDevices.watch(this)
-        if (CompositorService.isForThisUser()) startService(Intent(this, CompositorService::class.java))
+        CompositorService.start(this)
     }
 
     private var hasKeyboards = false

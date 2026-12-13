@@ -107,6 +107,21 @@ class CompositorService : Service() {
         /** HSUM's user 0 is the login screen: nobody runs Linux apps there. */
         fun isForThisUser() = !(UserManager.isHeadlessSystemUserMode() && userId() == 0)
 
+        /**
+         * Starts this service (gbOS86). Android refuses a start while the app is in the background
+         * (BackgroundServiceStartNotAllowedException, an IllegalStateException): WaylandApp starts in the background
+         * when a launcher or the boot self-test reaches it first, and that refusal crashed the app (boot 71). Then
+         * the next start from an activity (LaunchActivity, AppsActivity) or the terminal brings the service up.
+         */
+        fun start(context: Context) {
+            if (!isForThisUser()) return
+            try {
+                context.startService(Intent(context, CompositorService::class.java))
+            } catch (e: IllegalStateException) {
+                Log.i(TAG, "service start refused in the background; it starts with the next activity: ${e.message}")
+            }
+        }
+
         /** Starts serving once; false while the socket folder cannot be used. */
         @Synchronized
         fun startCompositor(context: Context): Boolean {

@@ -24,6 +24,7 @@ class LaunchActivity : Activity() {
         super.onCreate(savedInstanceState)
         val id = intent.getStringExtra(EXTRA_SHORTCUT)
         val action = intent.getStringExtra(EXTRA_ACTION)
+        CompositorService.start(this) // in the foreground: allowed even when WaylandApp's own start was refused (gbOS86)
         finish()
         if (id != null) launch(applicationContext, id, action)
     }
