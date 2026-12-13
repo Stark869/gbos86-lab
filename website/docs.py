@@ -241,7 +241,7 @@ def building():
 @doc('build-windows', 'Build on Windows', 'Build the image on a Windows PC with Python alone: no WSL, no Docker.')
 def build_windows():
     return """<h1>Build on Windows</h1>
-<p class="lead">Build the gbOS86 image on a Windows 10 or 11 PC with only Python installed: no WSL, no Docker, no administrator rights.</p>
+<p class="lead">Build the gbOS86 image on a Windows 10 or 11 PC with only Python installed: no WSL, no Docker, no administrator rights. It uses the gbOS86 lab beta channel.</p>
 <div class="toc card"><strong>On this page</strong><a href="#win-need">What you need</a><a href="#win-python">1. Install Python</a><a href="#win-get">2. Get the source</a><a href="#win-build">3. Build</a><a href="#win-flash">4. Flash the stick</a><a href="#win-options">Options</a><a href="#win-limits">What it does not do</a><a href="#win-trouble">If something is wrong</a></div>
 
 <h2 id="win-need">What you need</h2>
@@ -257,9 +257,10 @@ def build_windows():
 
 <h2 id="win-get">2. Get the source</h2>
 <p>With Git for Windows:</p>
-<pre><code>git clone https://github.com/linuxkid473/gbos-x86
-cd gbos-x86</code></pre>
-<p>Without Git: on the <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub page</a> choose <b>Code</b>, then <b>Download ZIP</b>. Extract it to a short path such as <code>C:\\gbos-x86</code> and open a Command Prompt there.</p>
+<pre><code>git clone https://github.com/Stark869/gbos86-lab
+cd gbos86-lab</code></pre>
+<p>Without Git: on the <a href="https://github.com/Stark869/gbos86-lab" rel="noopener" target="_blank">GitHub page</a> choose <b>Code</b>, then <b>Download ZIP</b>. Extract it to a short path such as <code>C:\\gbos86-lab</code> and open a Command Prompt there.</p>
+<div class="notice"><strong>Beta channel.</strong> The Windows builder (<code>build.cmd</code>) comes from <a href="https://github.com/Stark869/gbos86-lab" rel="noopener" target="_blank">gbOS86 lab</a>, the beta channel: new features arrive there first and are tested before they reach the <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">main project</a>. Expect the occasional rough edge, and report problems in the <a href="/forum/c/downloads">Downloads &amp; Builds</a> forum.</div>
 <div class="notice">Git for Windows normally checks text files out with Windows line endings, and the stick's shell scripts break with those. You do not need to change any Git setting: the builder puts those files back on the stick with Linux line endings and says how many it fixed.</div>
 
 <h2 id="win-build">3. Build</h2>
